@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "test_git_fixture.h"
 #include "test_skin_fixture.h"
 #include "version.h"
 #include "test_support.h"
@@ -134,7 +135,8 @@ static QString navigationRepository() {
     if (!initialized) {
         const auto git = [&](const QStringList &arguments) {
             QProcess process;
-            process.start("git", QStringList{"-C", fixture.path(), "-c", "commit.gpgsign=false"} + arguments);
+            process.setProcessEnvironment(TestSupport::gitFixtureEnvironment(fixture));
+            process.start("git", QStringList{"-C", fixture.path()} + arguments);
             if (!process.waitForStarted() || !process.waitForFinished(15000)
                 || process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
                 qFatal("Navigation Git fixture failed: %s", process.readAllStandardError().constData());
@@ -168,7 +170,7 @@ static void seed() {
     AppDatabase::Project project; project.name=QStringLiteral("Orchestrate 导航验收（示例）");
     project.directory=navigationRepository(); int id=0;
     if (!db.addProject(project,&id,&error)) qFatal("%s",qPrintable(error));
-    AppDatabase::WorkRecord record; record.projectId=id; record.title=QStringLiteral("v3.4.0 内容导航验收");
+    AppDatabase::WorkRecord record; record.projectId=id; record.title=QStringLiteral("内容导航验收");
     record.summary=QStringLiteral("# 验收要点\n\n返回时保留筛选与阅读位置。切换模块后草稿保持。\n\n独立打开后，可以将同一份内容收回主窗口。");
     record.content=QStringLiteral("# 合成验收记录\n\n这份记录仅用于独立测试目录，不属于日用数据。\n\n## 操作顺序\n\n打开、编辑、返回、切换模块，再回到同一份草稿。\n\n## 公式\n\n\\(a^2+b^2=c^2\\)");
     db.saveWorkRecord(&record,&error);
@@ -1172,8 +1174,8 @@ private slots:
         QVERIFY(savedItem); tree->setCurrentItem(savedItem); tree->itemDoubleClicked(savedItem, 0);
         auto *record = window.findChild<CollaborationRecordDialog *>(); QVERIFY(record);
         QCOMPARE(record->findChild<QLabel *>("recordSaveStatus")->text(), QStringLiteral("已保存"));
-        capture(window, "v3.6.2-title-only-saved");
-        window.resize(980, 640); QCoreApplication::processEvents(); capture(window, "v3.6.2-title-only-saved-compact");
+        capture(window, "title-only-saved");
+        window.resize(980, 640); QCoreApplication::processEvents(); capture(window, "title-only-saved-compact");
         QVERIFY(ContentWorkspace::find(projects)->closeAll());
     }
     void collaborationLeaveGuards() {
@@ -1269,8 +1271,8 @@ private slots:
             auto *summary=record->findChild<HeadingTextEdit *>("recordSummaryEditor");
             QCOMPARE(tabs->mapTo(record,tabs->tabRect(1).topRight()).x(),summary->mapTo(record,summary->rect().topRight()).x());
         };
-        aligned(); capture(window, "v3.5.6-record-summary");
-        window.resize(980,640); QCoreApplication::processEvents(); aligned(); capture(window, "v3.5.6-record-summary-compact");
+        aligned(); capture(window, "record-summary");
+        window.resize(980,640); QCoreApplication::processEvents(); aligned(); capture(window, "record-summary-compact");
         title->setText(original + " close draft");
         QVERIFY(answerLeave(QMessageBox::Cancel, [&] { window.close(); })); QVERIFY(window.isVisible());
         window.findChild<QAbstractButton *>("closeToTrayEnabled")->setChecked(true);
@@ -1294,8 +1296,8 @@ private slots:
         MainWindow window; prepareWindow(window); window.findChildren<QPushButton*>("navButton").at(workspacePageIndex(WorkspacePage::Projects))->click();
         auto *page=window.findChild<ProjectsPage*>(); auto *workspace=ContentWorkspace::find(page);
         QTRY_VERIFY(page->findChild<QPushButton*>("gitHistoryButton")->isEnabled());
-        capture(window,"v3.6.3-project-git-entry");
-        window.resize(980,640);capture(window,"v3.6.3-project-git-entry-compact");window.resize(1180,760);
+        capture(window,"project-git-entry");
+        window.resize(980,640);capture(window,"project-git-entry-compact");window.resize(1180,760);
         page->findChild<QPushButton*>("gitHistoryButton")->click();
         auto *history=window.findChild<GitHistoryWindow*>(); QVERIFY(history); QVERIFY(!history->isWindow());
         auto *table=history->findChild<QTableView*>("gitCommits");
@@ -1646,7 +1648,7 @@ static int runResourceProbe(QApplication &app) {
         AppDatabase db;QString error;if(!db.open(&error))qFatal("probe db");db.setSetting("clipboard.monitor","true");
     }
     MainWindow window; prepareWindow(window);
-    window.setWindowTitle(QStringLiteral("Orchestrate v3.4.0 隔离资源测试"));
+    window.setWindowTitle(QStringLiteral("Orchestrate v%1 隔离资源测试").arg(QStringLiteral(ORCHESTRATE_VERSION)));
     auto mark=[&](const QString &phase) {
         QSaveFile file(app.applicationDirPath()+"/probe-state.json");
         if(!file.open(QIODevice::WriteOnly))qFatal("probe state unavailable");

@@ -198,7 +198,7 @@ set_target_properties(GitHistoryTest PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<1:${
 add_test(NAME git_history COMMAND GitHistoryTest -o "${CMAKE_CURRENT_BINARY_DIR}/git-history-test/results.txt,txt" -o -,txt)
 set_tests_properties(git_history PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;PATH=${test_path}" TIMEOUT 120)
 
-# v3.4.0 navigation uses the actual module pages and synthetic portable data.
+# Navigation uses the actual module pages and synthetic portable data.
 add_executable(WorkspaceNavigationTest test_workspace_navigation.cpp)
 target_compile_definitions(WorkspaceNavigationTest PRIVATE ORCHESTRATE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../..")
 target_include_directories(WorkspaceNavigationTest PRIVATE ../src)

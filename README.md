@@ -1,10 +1,10 @@
 # Orchestrate
 
-Orchestrate v1.1.0 是一款 Windows x64 便携工作台。最初是为了方便我和同学同时管理几个学习项目。打开主页就能回到最近用过的项目或工具，在项目里直接记笔记，在剪贴板里按标签页保存常用命令、邮箱地址和用户名。
+Orchestrate 是一款可常驻托盘的 Windows x64 便携工作台。在同一个窗口回到最近的项目、对照 Git 差异写记录、运行常用工具，或从剪贴板取回命令和图片。个人记录保存在程序目录，编辑和公式排版可离线使用。
 
-[下载 Windows x64 便携版](https://atomgit.com/Duodemoyi/Orchestrate/releases) · [浏览扩展主题](https://atomgit.com/Duodemoyi/Orchestrate-skins)
+[下载 Windows x64 便携版](https://atomgit.com/Duodemoyi/Orchestrate/releases) · [版本变化](CHANGELOG.md) · [浏览扩展主题](https://atomgit.com/Duodemoyi/Orchestrate-skins)
 
-下载 `Orchestrate-v1.1.0-windows-x64.zip`，完整解压到可写目录，运行 `Orchestrate.exe`。在「设置 → 风格与布局 → 浏览主题库」中下载并启用主题。点击侧栏底部的星盘可重播开场。
+将 `Orchestrate-v1.1.0-windows-x64.zip` 完整解压到可写目录，运行 `Orchestrate.exe`。从其他发布渠道迁入前，请先[备份数据](docs/data-and-updates.md#更新与移动)。
 
 ## 功能
 
@@ -17,7 +17,7 @@ Orchestrate v1.1.0 是一款 Windows x64 便携工作台。最初是为了方便
 | 剪贴板 | 按标签页和文件夹整理文本、富文本、图片和文件路径；支持快捷剪贴板浮窗与 Windows 本地截图识字。 |
 | 设置 | 预览风格与布局，管理扩展主题。主题可定制应用图标、开场动画和整窗背景。可管理动效、皮肤背景、多项全局快捷键、开机启动、托盘和更新。 |
 
-项目协作记录支持 Markdown 即时编辑、[离线公式](docs/math-preview.md)、拖放／粘贴插图（可调尺寸、左／中／右对齐与拖动定位）以及标题／摘要／正文字体着色，可在主窗口与独立窗口之间切换并保留草稿。离线公式支持 `\(A^\top A\)` 等常见矩阵转置写法，但不作为完整 LaTeX 文档编译器。
+协作记录支持 Markdown 即时编辑、[离线公式](docs/math-preview.md)、插图排版和文字着色。在主窗口与独立窗口之间切换时，草稿和撤销记录都会保留。
 
 ## 使用与技术文档
 
@@ -27,3 +27,5 @@ Orchestrate v1.1.0 是一款 Windows x64 便携工作台。最初是为了方便
 - [构建与打包](app/README.md) · [测试说明](app/tests/README.md)
 - [架构与边界](docs/architecture.md)
 - [开源协议（MIT）](LICENSE)
+
+感谢 @Zacky3777 贡献工作区的响应式布局。扩展主题独立维护，紫金配色与侧栏插画源自[社区贡献](https://github.com/VelvetEvening/Orchestrate/pull/4)。

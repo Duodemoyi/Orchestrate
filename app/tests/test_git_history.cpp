@@ -1,3 +1,5 @@
+#include "test_git_fixture.h"
+#include "test_support.h"
 #include "git/gitreader.h"
 #include "pages/githistorywindow.h"
 #include "pages/gitcommitdialog.h"
@@ -38,7 +40,10 @@ class GitHistoryTest final : public QObject {
     QString repo, remote, first, merge, head;
     QByteArray originalPath;
     QByteArray execute(const QString &path, const QStringList &args, const QByteArray &input={}) {
-        QProcess process; process.setProgram("git"); process.setArguments(QStringList{"-C",path}+args);
+        QProcess process;
+        process.setProcessEnvironment(TestSupport::gitFixtureEnvironment(root));
+        process.setProgram("git");
+        process.setArguments(QStringList{"-C",path}+args);
         process.start(); if(!process.waitForStarted())qFatal("git failed to start");
         process.write(input); process.closeWriteChannel();
         if(!process.waitForFinished(15000)||process.exitCode()!=0) qFatal("git command failed: %s / %s",qPrintable(args.join(' ')),process.readAllStandardError().constData());
@@ -223,9 +228,9 @@ private slots:
         };
         QTRY_VERIFY(button->isEnabled());
         QVERIFY(button->toolTip().contains(QStringLiteral("已确认 Git 仓库")));
-        page.grab().save(QCoreApplication::applicationDirPath()+"/v3.6.3-git-available.png");
+        TestSupport::capture(page, QStringLiteral("git-available"));
         select(1);QVERIFY(!button->isEnabled());QTRY_VERIFY(button->toolTip().contains(QStringLiteral("不是 Git 仓库")));
-        page.grab().save(QCoreApplication::applicationDirPath()+"/v3.6.3-git-directory.png");
+        TestSupport::capture(page, QStringLiteral("git-directory"));
         button->click();QVERIFY(page.findChildren<GitHistoryWindow*>().isEmpty());
         select(2);QTRY_VERIFY(button->toolTip().contains(QStringLiteral("暂时无法确认")));QVERIFY(!button->isEnabled());
         QVERIFY(!button->toolTip().contains(QStringLiteral("当前目录不是")));

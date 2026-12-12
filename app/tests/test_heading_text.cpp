@@ -724,9 +724,9 @@ private slots:
         tree->setCurrentItem(target->parent());
         auto *emptyMessage = page->findChild<QLabel *>("emptyStateMessage");
         QVERIFY(emptyMessage && emptyMessage->isVisible() && !emptyMessage->text().isEmpty());
-        capture(window, QStringLiteral("v3.7.0-tools-group"));
+        capture(window, QStringLiteral("tools-group"));
         window.resize(980,640);
-        capture(window, QStringLiteral("v3.7.0-tools-group-compact"));
+        capture(window, QStringLiteral("tools-group-compact"));
         window.resize(1180,760);
         tree->setCurrentItem(target);
         auto *commands = page->findChild<QListWidget *>(QStringLiteral("commandList"));
@@ -1325,12 +1325,12 @@ A^\top A=
         auto *body = dialog.findChild<HeadingTextEdit *>("recordBodyEditor");
         QCOMPARE(summary->findChild<QTextEdit *>("headingPreview")->font().pointSizeF(), 24.0);
         QCOMPARE(body->findChild<QPlainTextEdit *>("headingSource")->font().pointSizeF(), 20.0);
-        capture(dialog, "v3.5.5-summary-desktop");
+        capture(dialog, "summary-desktop");
         dialog.findChild<QTabBar *>("recordSectionTabs")->setCurrentIndex(1);
-        QCoreApplication::processEvents(); capture(dialog, "v3.5.5-body-desktop");
-        dialog.resize(560,400); capture(dialog, "v3.5.5-body-compact");
+        QCoreApplication::processEvents(); capture(dialog, "body-desktop");
+        dialog.resize(560,400); capture(dialog, "body-compact");
         dialog.findChild<QTabBar *>("recordSectionTabs")->setCurrentIndex(0);
-        capture(dialog, "v3.5.5-summary-compact");
+        capture(dialog, "summary-compact");
         summary->setTextPointSize(25); body->setTextPointSize(21);
         dialog.close();
         CollaborationRecordDialog reopened(database_.get(), record);
@@ -2251,7 +2251,7 @@ A^\top A=
         search->setText(QStringLiteral("没有这条记录"));
         QVERIFY(page->findChild<QLabel *>("recordHint")->isVisible());
         QVERIFY(tree->viewport()->findChild<QLabel *>("emptyViewHint")->isVisible());
-        capture(window,QStringLiteral("v3.7.0-projects-no-results"));
+        capture(window,QStringLiteral("projects-no-results"));
         search->clear();
         // Fold state survives creating a second page against the same portable store.
         folderByName(QStringLiteral("工作区初始化"))->setExpanded(false);
@@ -2452,7 +2452,7 @@ A^\top A=
         for (int i=0;i<list->count();++i) QVERIFY(list->item(i)->icon().isNull());
         QCOMPARE(list->currentItem()->data(Qt::UserRole).toInt(),a);
         QCOMPARE(tree->topLevelItemCount(),1);
-        capture(window,"v3.6.3-projects-active");
+        capture(window,"projects-active");
         list->setCurrentRow(1);
         QTest::keyClick(list,Qt::Key_Up,Qt::ControlModifier);
         QCOMPARE(visibleIds(),(QList<int>{c,a}));
@@ -2465,10 +2465,10 @@ A^\top A=
         QVERIFY(ordered->dropSelectionAt(list->visualItemRect(list->item(0)).topLeft()+QPoint(12,2)));
         QCOMPARE(visibleIds(),(QList<int>{d,b}));
         QCOMPARE(storedIds(),(QList<int>{c,d,a,b}));
-        capture(window,"v3.6.3-projects-completed");
+        capture(window,"projects-completed");
         tabs->setCurrentIndex(0);
         QCOMPARE(list->currentItem()->data(Qt::UserRole).toInt(),c);
-        window.resize(980,640); capture(window,"v3.6.3-projects-compact");
+        window.resize(980,640); capture(window,"projects-compact");
         QVERIFY(tabs->rect().contains(tabs->tabRect(0)) && tabs->rect().contains(tabs->tabRect(1)));
         tabs->setCurrentIndex(1);
         QCOMPARE(list->currentItem()->data(Qt::UserRole).toInt(),d);
@@ -2484,7 +2484,7 @@ A^\top A=
         QVERIFY(!button(window,QStringLiteral("新建文件夹"))->isEnabled());
         auto *hint=list->findChild<QLabel *>("emptyViewHint");
         QVERIFY(hint && hint->isVisible() && hint->text().contains(QStringLiteral("暂无进行中")));
-        capture(window,"v3.6.3-projects-empty-active");
+        capture(window,"projects-empty-active");
         tabs->setCurrentIndex(1);
         QCOMPARE(list->currentItem()->data(Qt::UserRole).toInt(),c);
         setStatus(0,QStringLiteral("进行中"));
@@ -2527,7 +2527,7 @@ A^\top A=
         tabs->setCurrentIndex(1);
         while (list->count()) setStatus(0,QStringLiteral("进行中"));
         QVERIFY(hint->isVisible()); QCOMPARE(hint->text(),QStringLiteral("暂无已完成项目"));
-        capture(window,"v3.6.3-projects-empty-completed");
+        capture(window,"projects-empty-completed");
         AppDatabase reopened; QVERIFY(reopened.open()); ProjectsPage restored(&reopened);
         QCOMPARE(restored.findChild<QTabBar *>("projectStatusTabs")->currentIndex(),0);
         QCOMPARE(restored.findChild<QListWidget *>("projectList")->count(),5);

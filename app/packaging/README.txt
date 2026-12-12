@@ -17,5 +17,5 @@ Orchestrate v@VERSION@ · Windows x64
 手动升级时完整解压新版并迁入个人数据。
 
 文档与许可
-使用说明和工具协议见作品仓库的 docs/ 目录。构建信息见 build-info.json。
-作品采用 MIT 许可，见 LICENSE。第三方许可见 THIRD-PARTY-NOTICES.txt 与 licenses/。
+使用说明和工具协议见源码仓库的 docs/ 目录。构建信息见 build-info.json。
+Orchestrate 采用 MIT 许可，见 LICENSE。第三方许可见 THIRD-PARTY-NOTICES.txt 与 licenses/。

@@ -55,5 +55,6 @@ __pycache__/
 # Shared project instructions such as AGENTS.md remain tracked.
 .codex/
 .claude/
+.codeartsdoer/
 .workbuddy/
 .impeccable/
