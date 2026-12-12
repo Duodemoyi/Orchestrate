@@ -1,0 +1,12 @@
+/* Only installed on the main canvas while it has artwork. Keep popups, editor
+   controls, selection and focus surfaces on the theme's normal palette. */
+QFrame#windowHeader, QFrame#sidebar, QWidget[workspaceSurface],
+QWidget#settingsPage, QWidget#settingsPage QWidget#updateWidget,
+QWidget#contentHeader, QFrame#clipboardTabStrip, QFrame#clipboardActionBar,
+QWidget#workspaceIndex, QFrame#summaryField, QFrame#runPanel, QFrame#stateRow,
+QDialog[contentKey], QPlainTextEdit#clipboardPreview,
+QPlainTextEdit#headingSource, QTextEdit#headingPreview, QPlainTextEdit#clipboardItemBody {
+    background: transparent;
+}
+QListWidget#commandList::item:!selected:!hover { background: transparent; }
+QTabBar#clipboardTabs::tab:selected { background: transparent; }

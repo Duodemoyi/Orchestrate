@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffe9a6"/><stop offset=".48" stop-color="#dca948"/><stop offset="1" stop-color="#936027"/>
+    </linearGradient>
+    <radialGradient id="sapphire" cx="35%" cy="28%" r="75%">
+      <stop offset="0" stop-color="#c4f7ff"/><stop offset=".25" stop-color="#38b5da"/><stop offset="1" stop-color="#13496f"/>
+    </radialGradient>
+  </defs>
+  <!-- Independent simplified source: transparent canvas and deliberate留白. -->
+  <circle cx="512" cy="512" r="382" fill="none" stroke="#774b1c" stroke-width="48"/>
+  <circle cx="512" cy="512" r="372" fill="none" stroke="url(#gold)" stroke-width="30"/>
+  <path d="M196 622 A372 372 0 0 1 712 186" fill="none" stroke="#ffde8b" stroke-width="10" stroke-linecap="round"/>
+  <g transform="rotate(-24 512 512)">
+    <ellipse cx="512" cy="512" rx="432" ry="158" fill="none" stroke="#774b1c" stroke-width="38"/>
+    <ellipse cx="512" cy="512" rx="426" ry="152" fill="none" stroke="url(#gold)" stroke-width="22"/>
+    <path d="M157 630 A426 152 0 0 1 760 372" fill="none" stroke="#ffde8b" stroke-width="7" stroke-linecap="round"/>
+  </g>
+  <path d="M391 637 L676 343" stroke="#774b1c" stroke-width="42" stroke-linecap="round"/>
+  <path d="M402 626 L671 349" stroke="#ffde8b" stroke-width="18" stroke-linecap="round"/>
+  <path d="M704 310 L674 402 L624 351 Z" fill="#774b1c"/>
+  <path d="M687 337 L671 379 L646 354 Z" fill="#ffde8b"/>
+  <path d="M365 666 L401 592 L426 640 Z" fill="#dca948"/>
+  <circle cx="512" cy="512" r="84" fill="#774b1c"/>
+  <circle cx="512" cy="512" r="72" fill="#ffde8b"/>
+  <circle cx="512" cy="512" r="60" fill="url(#sapphire)"/>
+  <path d="M478 474 L527 461 L552 505 L499 537 L465 516 Z" fill="#38b5da" opacity=".78"/>
+  <circle cx="493" cy="491" r="16" fill="#c4f7ff"/>
+</svg>

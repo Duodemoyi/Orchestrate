@@ -1,0 +1,39 @@
+{
+  "schema": "orchestrate-tool/v1",
+  "id": "example-adapter",
+  "name": "SSH 接入示例",
+  "description": "部署到自己的服务器目录后，修改 working_directory；通过“接入工具”选择 SSH 导入。",
+  "target_type": "ssh",
+  "working_directory": "/opt/orchestrate-example",
+  "state_path": "state/current.json",
+  "commands": [
+    {
+      "id": "generate",
+      "name": "生成示例结果",
+      "executable": "python3",
+      "arguments": ["-u", "adapter.py", "run"]
+    },
+    {
+      "id": "fail",
+      "name": "模拟失败",
+      "executable": "python3",
+      "arguments": ["-u", "adapter.py", "fail"]
+    },
+    {
+      "id": "background-success",
+      "name": "后台成功夹具",
+      "executable": "python3",
+      "arguments": ["-u", "adapter.py", "background-run"],
+      "background": true,
+      "background_timeout_seconds": 10
+    },
+    {
+      "id": "background-failure",
+      "name": "后台失败夹具",
+      "executable": "python3",
+      "arguments": ["-u", "adapter.py", "background-fail"],
+      "background": true,
+      "background_timeout_seconds": 10
+    }
+  ]
+}

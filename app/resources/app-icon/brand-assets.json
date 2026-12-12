@@ -1,0 +1,61 @@
+{
+  "authoring_tool": "Pillow 12.3.0",
+  "runtime_image_library_added": false,
+  "source": {
+    "file": "astrolabe-user-master-2048.png",
+    "sha256": "fe256039ae75026f1acc069d2af9df819f15cc242c102f351a85b6f7cabb3951",
+    "format": "PNG",
+    "size": [
+      2048,
+      2048
+    ],
+    "mode": "RGBA",
+    "alpha_extrema": [
+      0,
+      255
+    ],
+    "corner_alpha": [
+      0,
+      0,
+      0,
+      3
+    ]
+  },
+  "canonical_master": {
+    "file": "astrolabe-master-2048.png",
+    "sha256": "6c70e6b9d64677d16152efe1b5acd9c09dcf0c6643c089a97761093b64579ccb",
+    "near_zero_alpha_normalized_to_zero": 3,
+    "corner_alpha": [
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "working_selection": {
+    "16": "simplified",
+    "24": "detailed (pending Windows comparison)",
+    "32": "detailed (pending Windows comparison)",
+    "48+": "detailed"
+  },
+  "files": {
+    "astrolabe-user-master-2048.png": "fe256039ae75026f1acc069d2af9df819f15cc242c102f351a85b6f7cabb3951",
+    "astrolabe-master-2048.png": "6c70e6b9d64677d16152efe1b5acd9c09dcf0c6643c089a97761093b64579ccb",
+    "halo-simplified.svg": "bf50750d5974de6e9a587078d5b2207cba50ad1694596d80db6e93b00f9c7e79",
+    "app.ico": "0bc33f5df9840c0799e4c04ff6f6785d2e55600c48d9e8574c2f0e1b62fc196d",
+    "orchestrate-512.png": "3d132d75523690de59db1d668208dca0065fd248ece581cbd197c62edbc9420b",
+    "app-16-simplified.png": "95c8a87e3688abe8ce5e6b91d091670446e2e0f9557c6c3cba67400dd66372f4",
+    "app-24-detailed.png": "9d3b9f02d71f6c7eb3240d5f9a859100a04147bf89721861af8220909ced53b4",
+    "app-24-simplified.png": "a06def74a14d6d8e0b9100e2554314ccea8d1cd4be669dc3a7470bea9994af9e",
+    "app-32-detailed.png": "41caa704104ec21c49e7bc782552350af5665dc964b626a6c8a32297d055c670",
+    "app-32-simplified.png": "44d121bd4d26c0b104c39f013ecfe4241e8c987b69b16621662d9ecbffaf2415",
+    "small-size-comparison.png": "4abeecd4e7f4052621a849eb07072de2988b35b5bcb5fbe274c499a0f1baaa3c",
+    "app-16.png": "95c8a87e3688abe8ce5e6b91d091670446e2e0f9557c6c3cba67400dd66372f4",
+    "app-24.png": "9d3b9f02d71f6c7eb3240d5f9a859100a04147bf89721861af8220909ced53b4",
+    "app-32.png": "41caa704104ec21c49e7bc782552350af5665dc964b626a6c8a32297d055c670",
+    "app-48.png": "e24963640180f6c76985d1a2d23086945ee7fa1d85b62aa39f4e049d3a5e8899",
+    "app-64.png": "913ccfe835cc6bec61772cab054abacc52b18df5b6b355e959b3b415c3b125ad",
+    "app-128.png": "265358522335879044316456b335debb0b19f494d321fb6577db93867ab5a079",
+    "app-256.png": "f4bc6e98ca64bd6ddf79bc60f32ec6a974f8463a4d5f75662262a1844ee7b7f2"
+  }
+}

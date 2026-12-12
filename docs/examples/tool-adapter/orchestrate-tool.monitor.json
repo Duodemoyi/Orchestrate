@@ -1,0 +1,39 @@
+{
+  "schema": "orchestrate-tool/v1",
+  "id": "example-adapter",
+  "name": "WSL 接入示例",
+  "description": "部署到目标发行版后使用；文件名故意保留 monitor，证明声明文件名可以任意。",
+  "target_type": "wsl",
+  "working_directory": ".",
+  "state_path": "state/current.json",
+  "commands": [
+    {
+      "id": "generate",
+      "name": "生成示例结果",
+      "executable": "python3",
+      "arguments": ["-u", "adapter.py", "run"]
+    },
+    {
+      "id": "fail",
+      "name": "模拟失败",
+      "executable": "python3",
+      "arguments": ["-u", "adapter.py", "fail"]
+    },
+    {
+      "id": "background-success",
+      "name": "后台成功夹具",
+      "executable": "python3",
+      "arguments": ["-u", "adapter.py", "background-run"],
+      "background": true,
+      "background_timeout_seconds": 10
+    },
+    {
+      "id": "background-failure",
+      "name": "后台失败夹具",
+      "executable": "python3",
+      "arguments": ["-u", "adapter.py", "background-fail"],
+      "background": true,
+      "background_timeout_seconds": 10
+    }
+  ]
+}

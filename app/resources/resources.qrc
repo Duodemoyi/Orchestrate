@@ -1,0 +1,24 @@
+<RCC>
+    <qresource prefix="/ocr">
+        <file alias="recognize.ps1">../src/ocr/recognize.ps1</file>
+    </qresource>
+    <qresource prefix="/icons">
+        <file>update-available.svg</file>
+        <file>star.svg</file>
+    </qresource>
+    <qresource prefix="/app-icon">
+        <file alias="16.png">app-icon/app-16.png</file>
+        <file alias="24.png">app-icon/app-24.png</file>
+        <file alias="32.png">app-icon/app-32.png</file>
+        <file alias="48.png">app-icon/app-48.png</file>
+        <file alias="64.png">app-icon/app-64.png</file>
+        <file alias="128.png">app-icon/app-128.png</file>
+        <file alias="256.png">app-icon/app-256.png</file>
+        <file alias="512.png">app-icon/orchestrate-512.png</file>
+        <file alias="16-simplified.png">app-icon/app-16-simplified.png</file>
+        <file alias="24-detailed.png">app-icon/app-24-detailed.png</file>
+        <file alias="24-simplified.png">app-icon/app-24-simplified.png</file>
+        <file alias="32-detailed.png">app-icon/app-32-detailed.png</file>
+        <file alias="32-simplified.png">app-icon/app-32-simplified.png</file>
+    </qresource>
+</RCC>

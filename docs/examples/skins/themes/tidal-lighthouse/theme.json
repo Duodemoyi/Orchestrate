@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "tidal-lighthouse",
+  "name": "潮汐灯塔",
+  "base": "light",
+  "startupSplash": { "effect": "fade" },
+  "colors": {
+    "appIconTint": "#408e87",
+    "splashBackground": "#e2f2ec",
+    "splashText": "#123638",
+    "surface": "#ddefe1",
+    "sidebar": "#dae9de",
+    "indexSurface": "#e1eee5",
+    "background": "#e5eee8",
+    "controlSurface": "#f2f8f3",
+    "text": "#102e32",
+    "muted": "#27474a",
+    "icon": "#24494b",
+    "accent": "#155357",
+    "selection": "#accdc1",
+    "selectionText": "#123638",
+    "border": "#a6c0b6",
+    "diaryMarker": "#315d67",
+    "reminderMarker": "#70534d"
+  },
+  "workspaceBackground": {
+    "poster": "background.png",
+    "animation": "background.gif",
+    "anchorX": 0.76,
+    "tintLeft": 0.64,
+    "tintRight": 0.38
+  }
+}
