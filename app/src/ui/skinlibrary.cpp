@@ -281,7 +281,7 @@ bool allowedSource(const QUrl &url)
 
 QUrl SkinLibrary::defaultCatalogUrl()
 {
-    return QUrl(QStringLiteral("https://raw.githubusercontent.com/VelvetEvening/Orchestrate-skins/main/catalog.json"));
+    return QUrl(QStringLiteral("https://api.atomgit.com/api/v5/repos/Duodemoyi/Orchestrate-skins/raw/catalog.json"));
 }
 
 SkinLibrary::SkinLibrary(const QString &installRoot, QObject *parent, const QUrl &catalogUrl,

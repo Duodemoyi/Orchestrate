@@ -2,6 +2,10 @@
 
 Orchestrate v1.1.0 是一款 Windows x64 便携工作台。最初是为了方便我和同学同时管理几个学习项目。打开主页就能回到最近用过的项目或工具，在项目里直接记笔记，在剪贴板里按标签页保存常用命令、邮箱地址和用户名。
 
+[下载 Windows x64 便携版](https://atomgit.com/Duodemoyi/Orchestrate/releases) · [浏览扩展主题](https://atomgit.com/Duodemoyi/Orchestrate-skins)
+
+下载 `Orchestrate-v1.1.0-windows-x64.zip`，完整解压到可写目录，运行 `Orchestrate.exe`。在「设置 → 风格与布局 → 浏览主题库」中下载并启用主题。点击侧栏底部的星盘可重播开场。
+
 ## 功能
 
 | 模块 | 能做什么 |

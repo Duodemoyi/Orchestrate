@@ -574,7 +574,7 @@ void XMLUtil::ToStr( bool v, char* buffer, int bufferSize )
 
 /*
 	ToStr() of a number is a very tricky topic.
-	https://github.com/leethomason/tinyxml2/issues/106
+	See tinyxml2 issue #106 (local change to the reference only).
 */
 void XMLUtil::ToStr( float v, char* buffer, int bufferSize )
 {

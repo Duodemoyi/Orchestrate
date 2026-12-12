@@ -97,6 +97,7 @@ WSL 可用时，将 `ORCHESTRATE_TEST_WSL` 设置为已安装的发行版名，�
 - Python 样例使用 CMake 指定的解释器，子进程复用 `sys.executable`；测试不会安装 Python。
 - `home_page`、`heading_text`、`workspace_navigation`、`configurable_tools`、`clipboard` 和 `update_checker` 的常规界面截图按需生成。设置 `ORCHESTRATE_TEST_ARTIFACTS=1` 后写入各自构建目录的 `artifacts/`，像素断言始终执行。主页覆盖标准和紧凑布局、灯泡与日历的实际绘制大小、长名称和长句换行。输入法预编辑用例检查占位文字的隐藏和恢复，Windows 选词另用实际应用复核。
 - 日志位于 `app/build-qt/Testing/Temporary/` 和各套件的 `results.txt`。
+- 可选联网验收使用 `ORCHESTRATE_TEST_LIVE_SKINS=1` 运行 `ThemeRenderingTest atomGitThemes`，从 AtomGit 下载两套主题到临时目录，重新读取后检查配色、图标、开场与素材。发布后用 `ReleaseInfoTest --live-check --expect-tag v1.1.0` 验证正式版接口。
 - Windows 动画效果关闭时，`page_transition_native` 会跳过依赖动画的用例。执行记录见构建目录下的 `tests/page-transition-native-test/results.txt`。
 - WSL 实机用例通过 `ORCHESTRATE_WSL_TEST_DISTRO` 和 `ORCHESTRATE_TEST_WSL` 选择发行版。原生标题栏检查在 Windows 桌面运行。
 - 安装 Windows 中文 OCR 后，设置 `ORCHESTRATE_TEST_WINDOWS_OCR=1` 可让 `clipboard` 从合成桌面框选中英文样图，经系统 OCR 写入离屏剪贴板。

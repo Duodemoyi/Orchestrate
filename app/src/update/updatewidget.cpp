@@ -159,7 +159,7 @@ UpdateWidget::UpdateWidget(QWidget *parent, UpdateChecker *checker) : QWidget(pa
     layout->addLayout(buttons);
     connect(releasePage, &QPushButton::clicked, this, [this] {
         QDesktopServices::openUrl(release_.pageUrl.isEmpty()
-            ? QUrl(QStringLiteral("https://github.com/VelvetEvening/Orchestrate/releases")) : release_.pageUrl);
+            ? QUrl(QStringLiteral("https://atomgit.com/Duodemoyi/Orchestrate/releases")) : release_.pageUrl);
     });
     connect(check_, &QPushButton::clicked, this, &UpdateWidget::check);
     connect(cancel_, &QPushButton::clicked, this, &UpdateWidget::cancel);
@@ -180,7 +180,7 @@ UpdateWidget::UpdateWidget(QWidget *parent, UpdateChecker *checker) : QWidget(pa
     });
     connect(checker_, &UpdateChecker::checkStarted, this, [this](bool) {
         statusBeforeCheck_ = status_->text();
-        setState(State::Checking, QStringLiteral("正在检查 GitHub Release…"));
+        setState(State::Checking, QStringLiteral("正在检查 AtomGit 上的最新版本…"));
     });
     connect(checker_, &UpdateChecker::checkFinished, this, [this](bool automatic, const QString &error) {
         if (!error.isEmpty()) {
@@ -260,7 +260,7 @@ QNetworkReply *UpdateWidget::get(const QUrl &url)
     if (!network_) network_ = new QNetworkAccessManager(this);
     QNetworkRequest request(url);
     request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("Orchestrate/") + QCoreApplication::applicationVersion());
-    request.setRawHeader("Accept", "application/vnd.github+json");
+    request.setRawHeader("Accept", "application/octet-stream");
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     request.setTransferTimeout(60000);
     reply_ = network_->get(request);
@@ -295,7 +295,7 @@ void UpdateWidget::refreshNotes()
     if (content == displayedNotes_) return;
     displayedNotes_ = content;
     notes_->document()->setMarkdown(content,
-        QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub) | QTextDocument::MarkdownNoHTML);
+        QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectCommonMark) | QTextDocument::MarkdownNoHTML);
 }
 
 void UpdateWidget::download()

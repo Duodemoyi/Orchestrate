@@ -1415,7 +1415,7 @@ A^\top A=
         const QString asset = QStringLiteral("Orchestrate-v2.3.0-windows-x64.zip");
         const QString notes = QStringLiteral("更新说明");
         QJsonObject release {{"tag_name", tag}, {"body", notes}, {"assets", QJsonArray{QJsonObject{
-            {"name", asset}, {"browser_download_url", "https://github.com/VelvetEvening/Orchestrate/releases/download/v2.3.0/" + asset},
+            {"name", asset}, {"browser_download_url", "https://atomgit.com/Duodemoyi/Orchestrate/releases/download/v2.3.0/" + asset},
             {"size", 18000000}, {"digest", "sha256:" + QString(64, 'a')}}}}};
         QFile file(cache); QVERIFY(file.open(QIODevice::WriteOnly));
         file.write(QJsonDocument(QJsonObject{{"automatic_enabled", false}, {"release", release}}).toJson()); file.close();

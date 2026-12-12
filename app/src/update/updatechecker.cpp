@@ -70,7 +70,7 @@ void UpdateChecker::start()
     if (started_) return;
     started_ = true;
     earliestCheck_ = now_().addSecs(startupDelaySeconds);
-    emit releaseChanged(); // Make a cached update visible before contacting GitHub.
+    emit releaseChanged(); // Make a cached update visible before contacting AtomGit.
     schedule();
 }
 
@@ -131,9 +131,9 @@ void UpdateChecker::check(bool automatic)
     automaticRequest_ = automatic;
     response_.clear();
     if (!network_) network_ = new QNetworkAccessManager(this);
-    QNetworkRequest request(QUrl(QStringLiteral("https://api.github.com/repos/VelvetEvening/Orchestrate/releases/latest")));
+    QNetworkRequest request(QUrl(QStringLiteral("https://api.atomgit.com/api/v5/repos/Duodemoyi/Orchestrate/releases/latest")));
     request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("Orchestrate/") + QCoreApplication::applicationVersion());
-    request.setRawHeader("Accept", "application/vnd.github+json");
+    request.setRawHeader("Accept", "application/json");
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     request.setTransferTimeout(requestTimeoutMs_);
     auto *reply = network_->get(request);
@@ -162,7 +162,7 @@ void UpdateChecker::check(bool automatic)
         if (error.isEmpty() && reply->error() != QNetworkReply::NoError) {
             const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
             error = status == 429 || (status == 403 && reply->rawHeader("X-RateLimit-Remaining") == "0")
-                ? QStringLiteral("GitHub 暂时限制了更新检查次数，请稍后手动重试。")
+                ? QStringLiteral("AtomGit 暂时限制了更新检查次数，请稍后手动重试。")
                 : QStringLiteral("检查更新失败：%1").arg(reply->errorString());
         }
         if (error.isEmpty()) {
@@ -170,7 +170,7 @@ void UpdateChecker::check(bool automatic)
             const auto document = QJsonDocument::fromJson(response_, &parseError);
             ReleaseInfo result;
             if (parseError.error != QJsonParseError::NoError || !document.isObject())
-                error = QStringLiteral("GitHub 返回了无效的 Release 信息。");
+                error = QStringLiteral("AtomGit 返回了无效的 Release 信息。");
             else if (ReleaseInfo::parse(document.object(), &result, &error)) {
                 release_ = result;
                 cachedRelease_ = document.object();

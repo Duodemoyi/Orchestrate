@@ -26,9 +26,9 @@ https://www.mingw-w64.org/
 
 Formula previews use MicroTeX (MIT, copyright Nano Michael) and tinyxml2 (zlib,
 copyright Lee Thomason), statically linked into the separate OrchestrateMath worker.
-MicroTeX source: https://github.com/NanoMichael/MicroTeX
+MicroTeX source: https://atomgit.com/Duodemoyi/Orchestrate/tree/v1.1.0/app/third_party/microtex
 Commit: 0e3707f6dafebb121d98b53c64364d16fefe481d
-tinyxml2 source: https://github.com/leethomason/tinyxml2/tree/11.0.0
+tinyxml2 source: https://atomgit.com/Duodemoyi/Orchestrate/tree/v1.1.0/app/third_party/tinyxml2
 Original notices and bundled font licenses are in licenses/microtex/ and
 licenses/tinyxml2/. Qt backend/resource integration changes are documented in
 app/third_party/README.md in the corresponding Orchestrate source.

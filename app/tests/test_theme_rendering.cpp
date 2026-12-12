@@ -166,6 +166,49 @@ private slots:
         QCOMPARE(light.color(QPalette::HighlightedText), QColor(DaySelectionText));
     }
 
+    void atomGitThemes()
+    {
+        if (!qEnvironmentVariableIsSet("ORCHESTRATE_TEST_LIVE_SKINS")) return;
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        SkinLibrary library(root.path());
+        QSignalSpy listed(&library, &SkinLibrary::catalogFinished);
+        library.refreshCatalog();
+        QTRY_COMPARE_WITH_TIMEOUT(listed.size(), 1, 30000);
+        const auto error = listed.first().first().toString();
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        for (const auto &id : {QStringLiteral("mamba"), QStringLiteral("tidal-lighthouse")}) {
+            QSignalSpy installed(&library, &SkinLibrary::installFinished);
+            library.installTheme(id);
+            QTRY_COMPARE_WITH_TIMEOUT(installed.size(), 1, 60000);
+            const auto failure = installed.first().at(1).toString();
+            QVERIFY2(failure.isEmpty(), qPrintable(failure));
+        }
+        SkinLibrary offline(root.path());
+        UiTheme::setInstalledThemes(offline.installedThemes());
+        QCOMPARE(UiTheme::installedThemes().size(), 2);
+        QImage previous;
+        for (const auto &theme : UiTheme::installedThemes()) {
+            UiTheme::apply(*qApp, theme.id, StandardLayout);
+            QCOMPARE(UiTheme::paletteId(), theme.id);
+            const auto &art = UiTheme::launchArtwork();
+            QVERIFY(!art.emblem.isNull() && art.emblem != previous);
+            previous = art.emblem;
+            QCOMPARE(art.background, QColor(theme.colors.value("splashBackground")));
+            QVERIFY(contrast(art.background, art.text) >= 4.5);
+            QVERIFY(contrast(UiTheme::Background, UiTheme::Text) >= 4.5);
+            QVERIFY(contrast(UiTheme::Selection, UiTheme::SelectionText) >= 4.5);
+            if (theme.id == "mamba") {
+                QVERIFY(!art.fadeOnly && QFile::exists(UiTheme::sidebarImagePath()));
+            } else {
+                QVERIFY(art.fadeOnly && QFile::exists(UiTheme::workspaceBackground().animation));
+                QVERIFY(QFile::exists(UiTheme::workspaceBackground().poster));
+            }
+            qInfo() << theme.name << UiTheme::Accent << art.background << art.text;
+        }
+        UiTheme::apply(*qApp, UiTheme::defaultPalette().id, StandardLayout);
+    }
+
     void backgroundUsesEncodedFrameTiming()
     {
         // Alternate a brief flash with a longer hold, including across loop boundaries.

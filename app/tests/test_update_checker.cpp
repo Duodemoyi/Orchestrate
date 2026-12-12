@@ -31,7 +31,7 @@ QJsonObject release(const QString &tag = QStringLiteral("v2.3.0"), const QString
     const QString name = QStringLiteral("Orchestrate-%1-windows-x64.zip").arg(tag);
     return {{QStringLiteral("tag_name"), tag}, {QStringLiteral("body"), notes},
         {QStringLiteral("assets"), QJsonArray{QJsonObject{{QStringLiteral("name"), name},
-            {QStringLiteral("browser_download_url"), QStringLiteral("https://github.com/VelvetEvening/Orchestrate/releases/download/") + tag + '/' + name},
+            {QStringLiteral("browser_download_url"), QStringLiteral("https://atomgit.com/Duodemoyi/Orchestrate/releases/download/") + tag + '/' + name},
             {QStringLiteral("size"), 12345}, {QStringLiteral("digest"), QStringLiteral("sha256:") + QString(64, 'a')}}}}};
 }
 
@@ -107,7 +107,7 @@ private slots:
         now = now.addSecs(61); checker.checkAutomatic();
         QTRY_COMPARE(done.count(), 1);
         QCOMPARE(network.requests, 1); QCOMPARE(notifications.count(), 1);
-        QCOMPARE(network.captured.first().url().path(), QStringLiteral("/repos/VelvetEvening/Orchestrate/releases/latest"));
+        QCOMPARE(network.captured.first().url(), QUrl("https://api.atomgit.com/api/v5/repos/Duodemoyi/Orchestrate/releases/latest"));
         checker.checkAutomatic(); QCOMPARE(network.requests, 1);
         UpdateChecker reopened(dir.filePath("check.json"), &network);
         reopened.now_ = [&] { return now; };

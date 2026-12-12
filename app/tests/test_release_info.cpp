@@ -14,7 +14,7 @@ class ReleaseInfoTest : public QObject {
 private:
     QJsonObject release() const
     {
-        const QString url = QStringLiteral("https://github.com/VelvetEvening/Orchestrate/releases/download/v1.1.0/");
+        const QString url = QStringLiteral("https://atomgit.com/Duodemoyi/Orchestrate/releases/download/v1.1.0/");
         const QString name = QStringLiteral("Orchestrate-v1.1.0-windows-x64.zip");
         return {{QStringLiteral("tag_name"), QStringLiteral("v1.1.0")},
                 {QStringLiteral("draft"), false}, {QStringLiteral("prerelease"), false},
@@ -30,6 +30,7 @@ private slots:
         QString error;
         QVERIFY2(ReleaseInfo::parse(release(), &info, &error), qPrintable(error));
         QCOMPARE(info.tag, QStringLiteral("v1.1.0"));
+        QCOMPARE(info.pageUrl, QUrl("https://atomgit.com/Duodemoyi/Orchestrate/releases/v1.1.0"));
         QCOMPARE(info.digest, QByteArray(64, 'a'));
         QVERIFY(QVersionNumber::compare(info.version, QVersionNumber(1, 0, 0)) > 0);
         QVERIFY(QVersionNumber::compare(QVersionNumber(1, 10, 0), info.version) > 0);
@@ -52,9 +53,12 @@ private slots:
         assets.append(assets.first()); object[QStringLiteral("assets")] = assets;
         QVERIFY(!ReleaseInfo::parse(object, &info, &error));
         auto asset = assets.first().toObject();
-        for (const auto &url : {QStringLiteral("http://github.com/VelvetEvening/Orchestrate/releases/download/v1.1.0/a.zip"),
-                               QStringLiteral("https://example.com/a.zip"),
-                               QStringLiteral("https://github.com/other/repo/releases/download/v1.1.0/a.zip")}) {
+        const auto urlText = asset.value("browser_download_url").toString();
+        for (const auto &url : {QString(urlText).replace("https:", "http:"),
+                                QString(urlText).replace("atomgit.com", "example.com"),
+                                QString(urlText).replace("Duodemoyi", "other"),
+                                QString(urlText).replace("/v1.1.0/", "/v1.0.0/"),
+                                urlText + ".exe", urlText + "?redirect=1", urlText + "#fragment"}) {
             asset[QStringLiteral("browser_download_url")] = url;
             object[QStringLiteral("assets")] = QJsonArray{asset};
             QVERIFY(!ReleaseInfo::parse(object, &info, &error));

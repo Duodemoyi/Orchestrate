@@ -10,11 +10,12 @@ bool fail(QString *error, const QString &message)
     return false;
 }
 
-bool validAssetUrl(const QUrl &url)
+bool validAssetUrl(const QUrl &url, const QString &tag, const QString &file)
 {
-    return url.scheme() == QStringLiteral("https") && url.host() == QStringLiteral("github.com")
+    return url.scheme() == QStringLiteral("https") && url.host() == QStringLiteral("atomgit.com")
         && url.userInfo().isEmpty() && (url.port() == -1 || url.port() == 443)
-        && url.path().startsWith(QStringLiteral("/VelvetEvening/Orchestrate/releases/download/"));
+        && !url.hasQuery() && !url.hasFragment()
+        && url.path(QUrl::FullyEncoded) == QStringLiteral("/Duodemoyi/Orchestrate/releases/download/%1/%2").arg(tag, file);
 }
 }
 
@@ -29,7 +30,7 @@ bool ReleaseInfo::parse(const QJsonObject &object, ReleaseInfo *result, QString 
     info.version = QVersionNumber::fromString(info.tag.mid(1));
     info.assetName = QStringLiteral("Orchestrate-%1-windows-x64.zip").arg(info.tag);
     info.notes = object.value(QStringLiteral("body")).toString();
-    info.pageUrl = QUrl(QStringLiteral("https://github.com/VelvetEvening/Orchestrate/releases/tag/") + info.tag);
+    info.pageUrl = QUrl(QStringLiteral("https://atomgit.com/Duodemoyi/Orchestrate/releases/") + info.tag);
     int archives = 0;
     int checksums = 0;
     for (const auto &value : object.value(QStringLiteral("assets")).toArray()) {
@@ -47,10 +48,10 @@ bool ReleaseInfo::parse(const QJsonObject &object, ReleaseInfo *result, QString 
             info.checksumUrl = QUrl(asset.value(QStringLiteral("browser_download_url")).toString());
         }
     }
-    if (archives != 1 || !validAssetUrl(info.archiveUrl) || info.archiveBytes <= 0
+    if (archives != 1 || !validAssetUrl(info.archiveUrl, info.tag, info.assetName) || info.archiveBytes <= 0
         || info.archiveBytes > 512LL * 1024 * 1024)
         return fail(error, QStringLiteral("Release 缺少有效的 Windows x64 ZIP。"));
-    if (info.digest.isEmpty() && (checksums != 1 || !validAssetUrl(info.checksumUrl)))
+    if (info.digest.isEmpty() && (checksums != 1 || !validAssetUrl(info.checksumUrl, info.tag, info.assetName + QStringLiteral(".sha256"))))
         return fail(error, QStringLiteral("Release 缺少 SHA256 校验信息。"));
     *result = info;
     return true;
