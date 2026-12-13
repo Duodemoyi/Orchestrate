@@ -17,8 +17,6 @@
 using RepositoryHelpers::setError;
 
 namespace {
-constexpr int CurrentSchemaVersion = 11;
-
 // Lookup indexes are compatible with existing v9 databases, including histories with duplicates.
 bool ensureClipboardFingerprintIndex(const QSqlDatabase &database, QString *errorMessage)
 {
@@ -615,6 +613,26 @@ bool AppDatabase::addWorkRecord(int projectId, const QString &title, const QStri
 bool AppDatabase::addWorkRecord(int projectId, const QString &title, const QString &content, int folderId, QString *errorMessage)
 {
     return ProjectRepository(connectionName_).addWorkRecord(projectId, title, content, folderId, errorMessage);
+}
+
+bool AppDatabase::createProjectWithRecord(const QString &name, WorkRecord *record, QString *errorMessage)
+{
+    if (!isOpen() || !record || record->id || record->projectId)
+        return fail(errorMessage, QStringLiteral("需要新的项目与记录。"));
+    auto db = QSqlDatabase::database(connectionName_);
+    if (!db.transaction()) return fail(errorMessage, db.lastError().text());
+    WorkRecord draft = *record;
+    if (!addProject(name, {}, &draft.projectId, errorMessage) || !saveWorkRecord(&draft, errorMessage)) {
+        db.rollback();
+        return false;
+    }
+    if (!db.commit()) {
+        const QString error = db.lastError().text();
+        db.rollback();
+        return fail(errorMessage, error);
+    }
+    *record = draft;
+    return true;
 }
 
 bool AppDatabase::saveWorkRecord(WorkRecord *record, QString *errorMessage)

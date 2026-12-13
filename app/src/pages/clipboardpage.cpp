@@ -268,6 +268,10 @@ ClipboardPage::ClipboardPage(AppDatabase *database, QWidget *parent)
     connect(refreshTimer_,&QTimer::timeout,this,&ClipboardPage::refreshItems);
     connect(monitor_, &ClipboardMonitor::recorded, this, &ClipboardPage::invalidateItems);
     connect(monitor_,&ClipboardMonitor::captureError,this,&ClipboardPage::report);
+    connect(monitor_, &ClipboardMonitor::enabledChanged, listening, [listening](bool enabled) {
+        const QSignalBlocker blocker(listening);
+        listening->setChecked(enabled);
+    });
     connect(listening,&QAction::toggled,this,[this,listening](bool enabled) {
         QString error;
         if (!monitor_->setEnabled(enabled,&error)) { QSignalBlocker blocker(listening); listening->setChecked(monitor_->enabled()); report(error); return; }

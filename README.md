@@ -1,23 +1,93 @@
 # Orchestrate
 
-Orchestrate 是一款可常驻托盘的 Windows x64 便携工作台。在同一个窗口回到最近的项目、对照 Git 差异写记录、运行常用工具，或从剪贴板取回命令和图片。个人记录保存在程序目录，编辑和公式排版可离线使用。
+一款常驻托盘的 Windows x64 便携工作台。按 `Alt+X` 唤起窗口，接着写昨天的笔记、查代码改动、跑脚本，或取回一条常用命令。记录保存在程序目录，编辑和公式排版都能离线使用。
 
-[下载 Windows x64 便携版](https://atomgit.com/Duodemoyi/Orchestrate/releases) · [版本变化](CHANGELOG.md) · [浏览扩展主题](https://atomgit.com/Duodemoyi/Orchestrate-skins)
+[下载 Windows x64 便携版](https://atomgit.com/Duodemoyi/Orchestrate/releases) · [版本历史与升级说明](CHANGELOG.md) · [使用手册](docs/data-and-updates.md) · [扩展主题](https://atomgit.com/Duodemoyi/Orchestrate-skins)
 
-将 `Orchestrate-v1.1.0-windows-x64.zip` 完整解压到可写目录，运行 `Orchestrate.exe`。从其他发布渠道迁入前，请先[备份数据](docs/data-and-updates.md#更新与移动)。
+将下载的 ZIP 包完整解压到可写目录，运行 `Orchestrate.exe`。从其他发布渠道迁入前，请先[备份数据](docs/data-and-updates.md#更新与移动)。
 
-## 功能
+> **v1.2.0 更新**　新增完整备份与恢复、可选演示和离线版本历史。插图可从八个方向缩放，点击任务提醒可直接返回对应工具。
 
-| 模块 | 能做什么 |
+## 从主页接着做昨天的事
+
+主页左边列出最近打开的 10 个项目，右边列出最近用过的 10 个工具。双击下方的一句话，写下“明天把旋转矩阵的推导整理到笔记里”。下次启动时会先看到它，按 `Esc` 就能跳过开场。点击日历图标还可以切换到“想法”。
+
+| 内置风格 · 暖白 × 陶褐（默认） | 内置风格 · 云白 × 雾蓝 |
 | --- | --- |
-| 主页 | 打开最近访问的项目或工具，写下一句话，下次冷启动时在开场读回。也可点击侧栏底部的应用图标重播开场，单击画面或按 Esc 跳过。 |
-| 项目 | 按进行中与已完成归类项目，用文件夹、重点标记和搜索整理协作记录，可绑定本地、WSL 或 SSH 目录。 |
-| Git 历史 | 只读查看项目绑定仓库的提交图、分支、标签、文件差异及远端分支对比。 |
-| 工具 | 从 JSON 声明接入 Windows、WSL、SSH 工具，使用参数表单和动态下拉。悬停查看命令说明，右键可为单条命令开启结束提醒。内置定时关机。 |
-| 剪贴板 | 按标签页和文件夹整理文本、富文本、图片和文件路径；支持快捷剪贴板浮窗与 Windows 本地截图识字。 |
-| 设置 | 预览风格与布局，管理扩展主题。主题可定制应用图标、开场动画和整窗背景。可管理动效、皮肤背景、多项全局快捷键、开机启动、托盘和更新。 |
+| [![暖白 × 陶褐风格下的最近项目、最近工具与明日计划](docs/images/home.png)](docs/images/home.png) | [![云白 × 雾蓝风格下的同一个主页](docs/images/home-mist.png)](docs/images/home-mist.png) |
 
-协作记录支持 Markdown 即时编辑、[离线公式](docs/math-preview.md)、插图排版和文字着色。在主窗口与独立窗口之间切换时，草稿和撤销记录都会保留。
+### 第一次打开可以试什么 · v1.2.0
+
+在空白主页点“导入演示记录”，就能打开一篇带公式、插图和着色的笔记。点“导入示例工具”会先展示声明，确认后才添加。两项都可跳过，[示例工具](docs/examples/tool-adapter/README.md)仅在运行时需要 Python 3.9 或更高版本。
+
+| 自选导入内容和快捷功能 | 打开演示记录，拖动图上的控制点试试 |
+| --- | --- |
+| [![空白主页中的导入入口和按需开启选项](docs/images/welcome.png)](docs/images/welcome.png) | [![用坐标图展示向量逆时针旋转九十度](docs/images/rotation.png)](docs/images/rotation.png) |
+
+## 把推导、插图和代码放在一起看
+
+建一个“线性代数”项目，用“矩阵与变换”和“向量”两个文件夹整理笔记。点“添加记录”写 Markdown，光标移出公式就能看到[排版结果](docs/math-preview.md)，点回去可以改源码。图片可直接粘贴，也可以拖到另一段。
+
+| 按文件夹整理记录，给重点内容加星 | 在正文里验证旋转矩阵的正交性 |
+| --- | --- |
+| [![项目列表和分组整理的线性代数记录](docs/images/projects.png)](docs/images/projects.png) | [![行内公式、矩阵和转置公式的离线排版](docs/images/record.png)](docs/images/record.png) |
+
+### 从 Git 历史找到对应的代码
+
+项目绑定本地、WSL 或 SSH 仓库后，点“Git 历史”查看提交图、分支和标签。双击一条提交就能逐文件查看差异。把记录“独立打开”，可以一边看测试里写的 `(-4, 3)`，一边核对笔记里的计算。Git 浏览全程只读。
+
+| 找到验证向量长度的提交 | 查看这次新增的测试代码 |
+| --- | --- |
+| [![旋转实验的分支合并图和提交列表](docs/images/git-history.png)](docs/images/git-history.png) | [![测试文件中新增的坐标和向量长度校验](docs/images/git-diff.png)](docs/images/git-diff.png) |
+
+## 运行脚本，等完成提醒
+
+工具页内置定时关机。想把自己的脚本放进来，点“接入工具”，选取 [JSON 声明](docs/automation-tool-contract-v1.md)并核对命令。双击命令即可填写参数、运行并查看输出。支持 Windows、WSL 和 SSH。
+
+[![内置定时关机的状态、命令列表和接入工具入口](docs/images/tools.png)](docs/images/tools.png)
+
+右键命令，勾选“任务结束时提醒”，就可以把窗口收回托盘。**从 v1.2.0 起，单击提醒正文会直接打开对应工具**，点右上角只关闭提醒。
+
+[![平面向量实验生成旋转示意图后显示的成功提醒](docs/images/notification.png)](docs/images/notification.png)
+
+## 收好常用命令，也能从截图取字
+
+在剪贴板新建“常用命令”标签页，把构建、测试、查看工作区状态的命令放在一起。选中条目就能预览全文。可以手动新建，也可以从历史拖入。剪贴板还支持富文本、图片和文件路径。
+
+[![常用命令标签页中的回归测试命令和完整预览](docs/images/clipboard.png)](docs/images/clipboard.png)
+
+快捷剪贴板、截图识字和自动监听默认都关闭，可分别开启。打开快捷键不会自动保存剪贴板历史。
+
+| `Alt+D` 打开快捷剪贴板 | `Alt+S` 框选屏幕文字 |
+| --- | --- |
+| [![用数字键快速取用三条常用命令](docs/images/quick.png)](docs/images/quick.png) | [![在浮窗中查看已复制的中英文识字结果](docs/images/ocr.png)](docs/images/ocr.png) |
+| 按 `Tab` 切换标签页，按回车取用选中项。 | Windows 在本机识别并复制文字。按 `F6` 可切到全文，只复制选中的部分。 |
+
+## 调整主题、托盘和快捷键
+
+点侧栏底部的齿轮，在“风格与布局”切换标准或紧凑布局、预览提醒、浏览主题库。在“运行与托盘”可改快捷键、设置开机启动和关闭窗口后的行为。右图展示全部开启后的效果。
+
+| 风格与布局 | 运行与托盘 |
+| --- | --- |
+| [![风格预览、主题库、动效与背景开关](docs/images/appearance.png)](docs/images/appearance.png) | [![已启用的开机启动、托盘和三组快捷键](docs/images/shortcuts.png)](docs/images/shortcuts.png) |
+
+### 从主题库安装扩展主题
+
+下图的“曼巴紫 × 冠军金”来自[主题库](https://atomgit.com/Duodemoyi/Orchestrate-skins)。在“设置 → 风格与布局”点击“浏览主题库”，选中主题后下载并启用。下载后可离线使用。
+
+[![启用曼巴紫 × 冠军金扩展主题后的主页](docs/images/purple.png)](docs/images/purple.png)
+
+## 备份数据，查看升级变化 · v1.2.0
+
+保存草稿后，在设置中点“完整备份”，将记录、插图、剪贴板、偏好、主题和本地工具状态保存到一个 `.orbk` 文件。**备份未加密**，请妥善保管。恢复时会先校验并保留旧数据副本。外部项目和原始文件请[另行备份](docs/data-and-updates.md#完整备份与恢复)。
+
+[![设置中的完整备份和从备份恢复按钮](docs/images/backup.png)](docs/images/backup.png)
+
+在“版本与更新”点“版本历史”，离线查看[每版新增功能和升级影响](CHANGELOG.md)。点“检查更新”可获取最新正式版的说明。
+
+[![当前版本号、版本历史和检查更新入口](docs/images/updates.png)](docs/images/updates.png)
+
+部分截图来自作者的 [Orchestrate 开发与使用图解](https://blog.csdn.net/2302_80653507/article/details/172316599)。其余截图使用 v1.2.0 和示例数据。点击图片可查看原图。
 
 ## 使用与技术文档
 

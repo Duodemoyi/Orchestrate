@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "data/workspacerepository.h"
 #include "version.h"
 #include "test_support.h"
 #include "test_skin_fixture.h"
@@ -427,6 +428,68 @@ private slots:
             QCOMPARE(frame.pixelColor(0, frame.height()/2), QColor(UiTheme::Border));
             target->setEnabled(true);
         }
+    }
+
+    void notificationOpensItsOwnTool()
+    {
+        QVERIFY(database_->setSetting("global_shortcut_enabled", "false"));
+        AppDatabase::AutomationTool first;
+        first.name = QStringLiteral("同名工具");
+        first.externalId = "fixture-first";
+        first.targetType = "windows-local";
+        first.registrationPath = "first.json";
+        auto second = first;
+        second.externalId = "fixture-second";
+        second.registrationPath = "second.json";
+        QVERIFY(database_->addAutomationTool(first, &first.id));
+        QVERIFY(database_->addAutomationTool(second, &second.id));
+        MainWindow window;
+        auto *page = window.findChild<AutomationPage *>();
+        QVERIFY(page);
+        auto popup = []() -> QWidget * {
+            for (auto *widget : QApplication::topLevelWidgets())
+                if (widget->objectName() == "taskNotification" && widget->isVisible()) return widget;
+            return nullptr;
+        };
+        auto send = [&](const AppDatabase::AutomationTool &tool) {
+            emit page->desktopNotificationRequested({RunId::create(), tool.id, RunOutcomeKind::Succeeded,
+                tool.name, QStringLiteral("后台任务"), ToolIdentity::fromTool(tool).canonicalKey()});
+        };
+        window.showMainWindow();
+        window.hide();
+        window.findChild<QPushButton *>("previewTaskNotification")->click();
+        QVERIFY(popup());
+        QTest::mouseClick(popup(), Qt::LeftButton);
+        QVERIFY(!window.isVisible());
+        send(first);
+        send(second);
+        QVERIFY(popup() && !window.isVisible());
+        QVERIFY(database_->workspaceRepository().recentObjects(RecentKind::Tool).isEmpty());
+        QTest::mouseClick(popup(), Qt::LeftButton);
+        QTRY_VERIFY(window.mainWindowVisible());
+        QCOMPARE(window.currentPage(), WorkspacePage::Tools);
+        QCOMPARE(page->currentToolId(), first.id);
+        QVERIFY(popup());
+        QTest::mouseClick(popup(), Qt::LeftButton);
+        QVERIFY(!popup());
+        QCOMPARE(page->currentToolId(), second.id);
+        auto recent = database_->workspaceRepository().recentObjects(RecentKind::Tool);
+        QCOMPARE(recent.size(), 2);
+        QCOMPARE(recent.first().ref.stableKey, ToolIdentity::fromTool(second).canonicalKey());
+        QVERIFY(window.showHome());
+        send(first);
+        QTest::mouseClick(popup()->findChild<QAbstractButton *>("dismissTaskNotification"), Qt::LeftButton);
+        QCOMPARE(window.currentPage(), WorkspacePage::Home);
+        send(first);
+        first.externalId = "different-target";
+        QVERIFY(database_->updateAutomationTool(first));
+        QTest::mouseClick(popup(), Qt::LeftButton);
+        QCOMPARE(window.currentPage(), WorkspacePage::Home);
+        send(second);
+        QVERIFY(database_->deleteAutomationTool(second.id));
+        QTest::mouseClick(popup(), Qt::LeftButton);
+        QCOMPARE(window.currentPage(), WorkspacePage::Home);
+        QVERIFY(!page->hasRunningCommands());
     }
 
     void themedTaskNotifications()
@@ -3152,9 +3215,8 @@ int main(int argc, char **argv)
     if (QDir(fixture(QStringLiteral("tools"))).exists()) return 2;
     QDir().mkpath(fixture(QStringLiteral("artifacts")));
 #ifdef Q_OS_WIN
-    const QDir fonts(QDir(qEnvironmentVariable("WINDIR")).filePath(QStringLiteral("Fonts")));
     for (const auto &name : {QStringLiteral("msyh.ttc"), QStringLiteral("msyhbd.ttc"), QStringLiteral("segoeui.ttf")})
-        QFontDatabase::addApplicationFont(fonts.filePath(name));
+        TestSupport::loadSystemFont(name);
     app.setFont(QFont(QStringLiteral("Microsoft YaHei"), 9));
 #endif
     app.setStyle(QStringLiteral("Fusion"));

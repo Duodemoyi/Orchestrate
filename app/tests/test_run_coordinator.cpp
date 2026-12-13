@@ -93,6 +93,7 @@ private slots:
         QVERIFY(harness.coordinator.hasActiveRun(7));
         harness.coordinator.processFinished(id, true, true, 0);
         QCOMPARE(harness.notifications.size(), 1);
+        QCOMPARE(harness.notifications.first().toolKey, start().command.tool.canonicalKey());
         QCOMPARE(harness.notifications.first().toolName, QStringLiteral("原始工具名"));
         QCOMPARE(harness.notifications.first().commandName, QStringLiteral("原始命令名"));
 

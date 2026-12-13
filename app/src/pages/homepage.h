@@ -5,6 +5,8 @@
 
 #include <QWidget>
 
+class ClipboardMonitor;
+class GlobalShortcut;
 class QLabel;
 class QListWidget;
 class QPushButton;
@@ -21,12 +23,15 @@ public:
     ~HomePage() override;
 
     void reload();
+    void bindQuickActions(GlobalShortcut *clipboard, GlobalShortcut *ocr, ClipboardMonitor *monitor);
     bool commitIfEditing(QString *errorMessage = nullptr);
     void showNavigationError(const QString &message);
     QString pendingNavigationTarget() const { return pendingNavigationTarget_; }
     PersonalNoteEditor *noteEditor() const { return noteEditor_; }
 
 signals:
+    void demoRecordRequested();
+    void exampleToolRequested();
     void projectOpenRequested(int projectId);
     void toolOpenRequested(const QString &canonicalKey);
     void moduleRequested(WorkspacePage page);
@@ -42,6 +47,7 @@ private:
         QStackedWidget *stack = nullptr;
         QLabel *state = nullptr;
         QPushButton *action = nullptr;
+        QPushButton *example = nullptr;
         QPushButton *retry = nullptr;
     };
 
@@ -56,6 +62,7 @@ private:
     Section tools_;
     PersonalNoteEditor *noteEditor_ = nullptr;
     QVBoxLayout *noteLayout_ = nullptr;
+    QWidget *quickActions_ = nullptr;
     QLabel *navigationError_ = nullptr;
     QPushButton *noteRetry_ = nullptr;
     QString pendingNavigationTarget_;

@@ -34,6 +34,12 @@ struct RunCoordinator::Impl {
         QTimer *timeoutTimer = nullptr;
         bool readPending = false;
         int retryIndex = 0;
+
+        RunNotification notification(RunOutcomeKind outcome) const
+        {
+            return {id, start.toolDatabaseId, outcome, start.toolDisplayName, start.commandDisplayName,
+                    start.command.tool.canonicalKey()};
+        }
     };
 
     explicit Impl(RunCoordinatorTiming value) : timing(std::move(value)) {}
@@ -129,8 +135,7 @@ void RunCoordinator::processFinished(const RunId &id, bool started, bool normalE
         emit runConverged(id, outcome);
         emit runChanged(id);
         if (removed.start.notificationEnabled) {
-            emit notificationReady({id, removed.start.toolDatabaseId, outcome,
-                                    removed.start.toolDisplayName, removed.start.commandDisplayName});
+            emit notificationReady(removed.notification(outcome));
         }
         return;
     }
@@ -163,8 +168,7 @@ void RunCoordinator::processFinished(const RunId &id, bool started, bool normalE
             emit runConverged(id, RunOutcomeKind::Indeterminate);
             emit runChanged(id);
             if (removed.start.notificationEnabled) {
-                emit notificationReady({id, removed.start.toolDatabaseId, RunOutcomeKind::Indeterminate,
-                                        removed.start.toolDisplayName, removed.start.commandDisplayName});
+                emit notificationReady(removed.notification(RunOutcomeKind::Indeterminate));
             }
         });
     }
@@ -195,8 +199,7 @@ void RunCoordinator::terminalFinished(const RunId &id, bool opened, const QStrin
     emit runConverged(id, outcome);
     emit runChanged(id);
     if (removed.start.notificationEnabled) {
-        emit notificationReady({id, removed.start.toolDatabaseId, outcome,
-                                removed.start.toolDisplayName, removed.start.commandDisplayName});
+        emit notificationReady(removed.notification(outcome));
     }
 }
 
@@ -236,8 +239,7 @@ void RunCoordinator::observeState(int toolDatabaseId, const QJsonObject &state)
         emit runConverged(removed.id, outcome);
         emit runChanged(removed.id);
         if (removed.start.notificationEnabled) {
-            emit notificationReady({removed.id, toolDatabaseId, outcome,
-                                    removed.start.toolDisplayName, removed.start.commandDisplayName});
+            emit notificationReady(removed.notification(outcome));
         }
         return;
     }

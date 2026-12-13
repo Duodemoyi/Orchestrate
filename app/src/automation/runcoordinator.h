@@ -49,14 +49,15 @@ struct RunStart {
     std::chrono::milliseconds timeout {900000};
 };
 
-// Contains display snapshots and a result only. Command lines, credentials,
-// state summaries and process output deliberately have no representation here.
+// Only display snapshots, result and routing identity. Never carry command
+// arguments, credentials, state summaries or process output in a notification.
 struct RunNotification {
     RunId id;
     int toolDatabaseId = 0;
     RunOutcomeKind outcome = RunOutcomeKind::Failed;
     QString toolName;
     QString commandName;
+    QString toolKey = {}; // Local navigation only. Never rendered or announced.
 };
 
 struct RunCoordinatorTiming {

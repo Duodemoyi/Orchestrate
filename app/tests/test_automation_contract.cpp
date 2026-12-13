@@ -1,3 +1,4 @@
+#include "test_support.h"
 #include "pages/automationpage.h"
 #include "automation/commandarguments.h"
 #include "automation/commandform.h"
@@ -299,8 +300,8 @@ class AutomationContractTest : public QObject
 private slots:
     void initTestCase()
     {
-        QFontDatabase::addApplicationFont(QStringLiteral("C:/Windows/Fonts/msyh.ttc"));
-        QFontDatabase::addApplicationFont(QStringLiteral("C:/Windows/Fonts/msyhbd.ttc"));
+        TestSupport::loadSystemFont("msyh.ttc");
+        TestSupport::loadSystemFont("msyhbd.ttc");
         QApplication::setFont(QFont(QStringLiteral("Microsoft YaHei"), 9));
         QString error;
         QVERIFY2(database_.open(&error), qPrintable(error));
@@ -444,13 +445,13 @@ private slots:
         QVERIFY(database_.updateAutomationTool(other));
         QVERIFY(page.findTool(other.id, &saved));
         QCOMPARE(saved.sshUser, QStringLiteral("bob"));
-        page.stateReadsInFlight_.insert(saved.id);
+        page.service_->stateReadsInFlight_.insert(saved.id);
         page.loadToolDetails(saved.id);
         QCOMPARE(page.toolSource_->text(), QStringLiteral("SSH"));
         QVERIFY(!page.toolSource_->toolTip().contains("office"));
         QVERIFY(!page.toolSource_->toolTip().contains("/tool.json"));
         QVERIFY(!page.toolSource_->isHidden());
-        QFontDatabase::addApplicationFont(QStringLiteral("C:/Windows/Fonts/msyh.ttc"));
+        TestSupport::loadSystemFont("msyh.ttc");
         QApplication::setFont(QFont(QStringLiteral("Microsoft YaHei"), 9));
         page.resize(1100, 820);
         page.show();
@@ -473,7 +474,7 @@ private slots:
     }
     void sshRegistrationRoundTrip()
     {
-        QFontDatabase::addApplicationFont(QStringLiteral("C:/Windows/Fonts/msyh.ttc"));
+        TestSupport::loadSystemFont("msyh.ttc");
         QApplication::setFont(QFont(QStringLiteral("Microsoft YaHei"), 9));
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
@@ -514,8 +515,8 @@ private slots:
         QCOMPARE(tool.registrationPath, initialPath);
         QCOMPARE(tool.workingDirectory, initialDirectory);
         QCOMPARE(tool.statePath, initialState);
-        QTRY_VERIFY_WITH_TIMEOUT(!page.stateReadsInFlight_.contains(tool.id), 5000);
-        QCOMPARE(page.stateCache_.value(tool.id).value("summary").toString(), QStringLiteral("alice"));
+        QTRY_VERIFY_WITH_TIMEOUT(!page.service_->stateReadsInFlight_.contains(tool.id), 5000);
+        QCOMPARE(page.service_->stateCache_.value(tool.id).value("summary").toString(), QStringLiteral("alice"));
 
         const auto originalCommands = database_.toolCommands(tool.id);
         QCOMPARE(originalCommands.size(), 1);
@@ -526,10 +527,10 @@ private slots:
         const int toolCount = database_.automationTools().size();
 
         page.runCommand(page.commandList_->item(0));
-        QTRY_VERIFY_WITH_TIMEOUT(!page.runRecords_.value(tool.id).running, 5000);
-        QVERIFY(!page.runRecords_.value(tool.id).failed);
-        QVERIFY(page.runRecords_.value(tool.id).output.contains("MOCK USER=alice"));
-        QTRY_VERIFY_WITH_TIMEOUT(!page.stateReadsInFlight_.contains(tool.id), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(!page.service_->runRecords_.value(tool.id).running, 5000);
+        QVERIFY(!page.service_->runRecords_.value(tool.id).failed);
+        QVERIFY(page.service_->runRecords_.value(tool.id).output.contains("MOCK USER=alice"));
+        QTRY_VERIFY_WITH_TIMEOUT(!page.service_->stateReadsInFlight_.contains(tool.id), 5000);
 
         QVERIFY(registerFromManifest(page, "ssh", "fixture.invalid", "alice", movedRequest, true));
         QCOMPARE(database_.automationTools().size(), toolCount);
@@ -537,7 +538,7 @@ private slots:
         for (const auto &saved : database_.automationTools())
             if (saved.externalId == tool.externalId && saved.sameExecutionTarget(tool)) matchingTools.append(saved.id);
         QCOMPARE(matchingTools, QList<int>{tool.id});
-        QTRY_VERIFY_WITH_TIMEOUT(!page.stateReadsInFlight_.contains(tool.id), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(!page.service_->stateReadsInFlight_.contains(tool.id), 5000);
         const auto verifyPreserved = [&](const QString &expectedPath, const QString &expectedState) {
             AppDatabase::AutomationTool current;
             QVERIFY(page.findTool(tool.id, &current));
@@ -564,7 +565,7 @@ private slots:
         page.reloadManifest();
         QTRY_VERIFY_WITH_TIMEOUT(!page.manifestReadsInFlight_.contains(tool.id), 5000);
         previewTimer.stop();
-        QTRY_VERIFY_WITH_TIMEOUT(!page.stateReadsInFlight_.contains(tool.id), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(!page.service_->stateReadsInFlight_.contains(tool.id), 5000);
         QCOMPARE(page.commandList_->count(), 1);
         QVERIFY(page.commandHint_->text().contains(QStringLiteral("已重新读取")));
         verifyPreserved(movedPath, movedState);
@@ -852,7 +853,7 @@ private slots:
                 target.first(), target.last()), qPrintable(error));
             QVERIFY(database_.saveAutomationTool(parsed.tool, {}, &parsed.tool.id));
             // Suppress external state I/O: this test only exercises registration identity.
-            page.stateReadsInFlight_.insert(parsed.tool.id);
+            page.service_->stateReadsInFlight_.insert(parsed.tool.id);
             fixtures << parsed.tool;
         }
         const auto cleanup = qScopeGuard([&] { for (const auto &tool : fixtures) database_.deleteAutomationTool(tool.id); });
@@ -981,7 +982,7 @@ private slots:
         QPointer<QProcess> guard(process);
         process->setProgram(QCoreApplication::applicationFilePath());
         process->setArguments({"--helper-hang"});
-        page->startStateReadProcess(tool, false, process, 3000);
+        page->service_->startStateReadProcess(tool, process, 3000);
         QTRY_COMPARE(process->state(), QProcess::Running);
         delete page;
         QVERIFY(guard.isNull());
@@ -990,8 +991,8 @@ private slots:
     {
         const QString distro = qEnvironmentVariable("ORCHESTRATE_TEST_WSL");
         if (distro.isEmpty()) QSKIP("Set ORCHESTRATE_TEST_WSL to the distribution name; only synthetic temporary files are touched.");
-        QFontDatabase::addApplicationFont(QStringLiteral("C:/Windows/Fonts/msyh.ttc"));
-        QFontDatabase::addApplicationFont(QStringLiteral("C:/Windows/Fonts/segoeui.ttf"));
+        TestSupport::loadSystemFont("msyh.ttc");
+        TestSupport::loadSystemFont("segoeui.ttf");
         QApplication::setFont(QFont(QStringLiteral("Microsoft YaHei"), 9));
         QByteArray output;
         QString error;
@@ -1048,9 +1049,9 @@ p = pathlib.Path(sys.argv[1])
         QCOMPARE(tool.registrationPath, directory + "/" + declarationName);
         QCOMPARE(tool.workingDirectory, directory + "/worker");
         QCOMPARE(tool.statePath, directory + "/state/current.json");
-        QTRY_VERIFY_WITH_TIMEOUT(!page.stateReadsInFlight_.contains(tool.id), 35000);
-        QVERIFY2(page.stateErrors_.value(tool.id).isEmpty(), qPrintable(page.stateErrors_.value(tool.id)));
-        QCOMPARE(page.stateCache_.value(tool.id).value("summary").toString(), QStringLiteral("中文状态"));
+        QTRY_VERIFY_WITH_TIMEOUT(!page.service_->stateReadsInFlight_.contains(tool.id), 35000);
+        QVERIFY2(page.service_->stateErrors_.value(tool.id).isEmpty(), qPrintable(page.service_->stateErrors_.value(tool.id)));
+        QCOMPARE(page.service_->stateCache_.value(tool.id).value("summary").toString(), QStringLiteral("中文状态"));
         {
             CommandForm form(accountCommand(), [tool](QObject *context, CommandForm::StateCallback callback) {
                 ToolStateReader::read(context, tool, std::move(callback));
@@ -1066,12 +1067,12 @@ p = pathlib.Path(sys.argv[1])
         page.show();
         page.grab().save(QCoreApplication::applicationDirPath() + "/wsl-tool-details.png");
         page.runCommand(page.commandList_->item(0));
-        QTRY_VERIFY_WITH_TIMEOUT(!page.runRecords_.value(tool.id).running, 35000);
-        QVERIFY2(!page.runRecords_.value(tool.id).failed, qPrintable(page.runRecords_.value(tool.id).output));
-        const auto probe = QJsonDocument::fromJson(page.runRecords_.value(tool.id).output.trimmed().section(QLatin1Char('\n'), -1).toUtf8()).object();
+        QTRY_VERIFY_WITH_TIMEOUT(!page.service_->runRecords_.value(tool.id).running, 35000);
+        QVERIFY2(!page.service_->runRecords_.value(tool.id).failed, qPrintable(page.service_->runRecords_.value(tool.id).output));
+        const auto probe = QJsonDocument::fromJson(page.service_->runRecords_.value(tool.id).output.trimmed().section(QLatin1Char('\n'), -1).toUtf8()).object();
         QCOMPARE(probe.value("cwd").toString(), directory + "/worker");
         QCOMPARE(probe.value("args").toArray(), QJsonArray::fromStringList(payload));
-        QTRY_VERIFY_WITH_TIMEOUT(!page.stateReadsInFlight_.contains(tool.id), 35000);
+        QTRY_VERIFY_WITH_TIMEOUT(!page.service_->stateReadsInFlight_.contains(tool.id), 35000);
         QTimer previewTimer;
         connect(&previewTimer, &QTimer::timeout, &page, [&] {
             if (auto *preview = page.findChild<QDialog *>("manifestUpdatePreview")) preview->accept();
@@ -1081,16 +1082,16 @@ p = pathlib.Path(sys.argv[1])
         QTRY_VERIFY_WITH_TIMEOUT(!page.manifestReadsInFlight_.contains(tool.id), 35000);
         QCOMPARE(page.commandList_->count(), 1);
         QVERIFY(page.commandHint_->text().contains(QStringLiteral("已重新读取")));
-        QTRY_VERIFY_WITH_TIMEOUT(!page.stateReadsInFlight_.contains(tool.id), 35000);
+        QTRY_VERIFY_WITH_TIMEOUT(!page.service_->stateReadsInFlight_.contains(tool.id), 35000);
         // Missing files surface a failure; restoring the file allows a clean retry.
         QVERIFY2(call("mv", {"--", tool.statePath, tool.statePath + ".bak"}), qPrintable(error));
-        page.refreshStateForTool(tool.id, true);
-        QTRY_VERIFY_WITH_TIMEOUT(!page.stateReadsInFlight_.contains(tool.id), 35000);
-        QVERIFY(!page.stateErrors_.value(tool.id).isEmpty());
+        page.service_->refreshStateForTool(tool.id);
+        QTRY_VERIFY_WITH_TIMEOUT(!page.service_->stateReadsInFlight_.contains(tool.id), 35000);
+        QVERIFY(!page.service_->stateErrors_.value(tool.id).isEmpty());
         QVERIFY2(call("mv", {"--", tool.statePath + ".bak", tool.statePath}), qPrintable(error));
-        page.refreshStateForTool(tool.id, true);
-        QTRY_VERIFY_WITH_TIMEOUT(!page.stateReadsInFlight_.contains(tool.id), 35000);
-        QVERIFY(page.stateErrors_.value(tool.id).isEmpty());
+        page.service_->refreshStateForTool(tool.id);
+        QTRY_VERIFY_WITH_TIMEOUT(!page.service_->stateReadsInFlight_.contains(tool.id), 35000);
+        QVERIFY(page.service_->stateErrors_.value(tool.id).isEmpty());
         QVERIFY2(call("python3", {"-c", "import pathlib,sys; assert not (pathlib.Path(sys.argv[1]) / 'worker' / 'nope').exists()", directory}), qPrintable(error));
     }
     void scalarIntegersKeepPrecision()
@@ -1397,10 +1398,10 @@ p = pathlib.Path(sys.argv[1])
         QVERIFY(write(accountState("alpha")));
         AutomationPage page(&database_);
         QList<RunNotification> notifications;
-        connect(page.runCoordinator_, &RunCoordinator::notificationReady, this,
+        connect(page.service_->runCoordinator_, &RunCoordinator::notificationReady, this,
                 [&](const RunNotification &notification) { notifications.append(notification); });
         page.loadAll(tool.id);
-        QTRY_COMPARE(page.stateCache_.value(tool.id)["active_account"].toString(), QStringLiteral("alpha"));
+        QTRY_COMPARE(page.service_->stateCache_.value(tool.id)["active_account"].toString(), QStringLiteral("alpha"));
         QVERIFY(write(accountState("beta")));
         bool cancelled = false, submitted = false, wrongDefault = false;
         QTimer drive;
@@ -1423,8 +1424,8 @@ p = pathlib.Path(sys.argv[1])
         deadline.start(5000);
         page.runCommand(page.commandList_->item(0));
         QVERIFY(cancelled);
-        QVERIFY(!page.runRecords_.contains(tool.id));
-        QVERIFY(!page.runCoordinator_->hasActiveRun(tool.id));
+        QVERIFY(!page.service_->runRecords_.contains(tool.id));
+        QVERIFY(!page.service_->runCoordinator_->hasActiveRun(tool.id));
         QVERIFY(notifications.isEmpty());
         page.runCommand(page.commandList_->item(0));
         drive.stop();
@@ -1435,11 +1436,11 @@ p = pathlib.Path(sys.argv[1])
         // though the persisted preference changes before process completion.
         QVERIFY(database_.setCommandNotificationPreference(
             {ToolIdentity::fromTool(tool), savedCommand.stableKey}, false));
-        QTRY_VERIFY_WITH_TIMEOUT(!page.runRecords_.value(tool.id).running, 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(!page.service_->runRecords_.value(tool.id).running, 5000);
         QTRY_COMPARE_WITH_TIMEOUT(notifications.size(), 1, 5000);
         QCOMPARE(notifications.first().outcome, RunOutcomeKind::Succeeded);
-        QVERIFY2(!page.runRecords_.value(tool.id).failed, qPrintable(page.runRecords_.value(tool.id).output));
-        const auto output = QString(page.runRecords_.value(tool.id).output).replace("\r\n", "\n");
+        QVERIFY2(!page.service_->runRecords_.value(tool.id).failed, qPrintable(page.service_->runRecords_.value(tool.id).output));
+        const auto output = QString(page.service_->runRecords_.value(tool.id).output).replace("\r\n", "\n");
         QCOMPARE(QJsonDocument::fromJson(output.trimmed().section(QLatin1Char('\n'), -1).toUtf8()).array(), QJsonArray{"--account=beta"});
 
         // The local reader dispatches asynchronously, validates ownership and
@@ -1485,7 +1486,7 @@ p = pathlib.Path(sys.argv[1])
         QVERIFY(database_.setCommandNotificationPreference(
             {ToolIdentity::fromTool(tool), command.stableKey}, true));
         QList<RunNotification> notifications;
-        connect(page.runCoordinator_, &RunCoordinator::notificationReady, this,
+        connect(page.service_->runCoordinator_, &RunCoordinator::notificationReady, this,
                 [&](const RunNotification &value) { notifications.append(value); });
         page.loadAll(tool.id);
 
@@ -1502,10 +1503,10 @@ p = pathlib.Path(sys.argv[1])
         page.runCommand(page.commandList_->item(0));
         drive.stop();
         QVERIFY(declined);
-        QVERIFY(!page.runCoordinator_->hasActiveRun(tool.id));
-        QVERIFY(page.activeRuns_.isEmpty());
-        QVERIFY(page.runningProcesses_.isEmpty());
-        QVERIFY(!page.runRecords_.contains(tool.id));
+        QVERIFY(!page.service_->runCoordinator_->hasActiveRun(tool.id));
+        QVERIFY(page.service_->activeRuns_.isEmpty());
+        QVERIFY(page.service_->runningProcesses_.isEmpty());
+        QVERIFY(!page.service_->runRecords_.contains(tool.id));
         QVERIFY(notifications.isEmpty());
     }
 
@@ -1529,7 +1530,7 @@ p = pathlib.Path(sys.argv[1])
             {ToolIdentity::fromTool(tool), command.stableKey}, true));
 
         QList<RunNotification> notifications;
-        connect(page.runCoordinator_, &RunCoordinator::notificationReady, this,
+        connect(page.service_->runCoordinator_, &RunCoordinator::notificationReady, this,
                 [&](const RunNotification &value) { notifications.append(value); });
         DesktopNotificationService unavailable;
         connect(&page, &AutomationPage::desktopNotificationRequested, this,
@@ -1542,12 +1543,12 @@ p = pathlib.Path(sys.argv[1])
             const int previous = notifications.size();
             page.loadAll(tool.id);
             page.runCommand(page.commandList_->item(0));
-            QTRY_VERIFY_WITH_TIMEOUT(!page.runRecords_.value(tool.id).running, 5000);
+            QTRY_VERIFY_WITH_TIMEOUT(!page.service_->runRecords_.value(tool.id).running, 5000);
             QTRY_COMPARE_WITH_TIMEOUT(notifications.size(), previous + 1, 5000);
             QCOMPARE(notifications.last().outcome, expected);
             QCOMPARE(notifications.last().toolName, tool.name);
             QCOMPARE(notifications.last().commandName, command.name);
-            QVERIFY(!page.runCoordinator_->hasActiveRun(tool.id));
+            QVERIFY(!page.service_->runCoordinator_->hasActiveRun(tool.id));
             QVERIFY(!page.hasRunningCommands());
         };
         runCurrent(RunOutcomeKind::Succeeded);
@@ -1561,20 +1562,20 @@ p = pathlib.Path(sys.argv[1])
         command.arguments = {QStringLiteral("--helper-exit-7")};
         QVERIFY(database_.saveAutomationTool(tool, {command}, nullptr));
         runCurrent(RunOutcomeKind::Failed);
-        QVERIFY(page.runRecords_.value(tool.id).failed);
-        QVERIFY(page.runRecords_.value(tool.id).status.contains(QStringLiteral("7")));
+        QVERIFY(page.service_->runRecords_.value(tool.id).failed);
+        QVERIFY(page.service_->runRecords_.value(tool.id).status.contains(QStringLiteral("7")));
 
         command = database_.toolCommands(tool.id).first();
         command.arguments = {QStringLiteral("--helper-crash")};
         QVERIFY(database_.saveAutomationTool(tool, {command}, nullptr));
         runCurrent(RunOutcomeKind::Failed);
-        QVERIFY(page.runRecords_.value(tool.id).failed);
+        QVERIFY(page.service_->runRecords_.value(tool.id).failed);
 
         command = database_.toolCommands(tool.id).first();
         command.executable = QStringLiteral("Z:/missing-orchestrate-process.exe");
         QVERIFY(database_.saveAutomationTool(tool, {command}, nullptr));
         runCurrent(RunOutcomeKind::Failed);
-        QCOMPARE(page.runRecords_.value(tool.id).status, QStringLiteral("启动失败"));
+        QCOMPARE(page.service_->runRecords_.value(tool.id).status, QStringLiteral("启动失败"));
 
         command = database_.toolCommands(tool.id).first();
         command.executable = QCoreApplication::applicationFilePath();
@@ -1584,10 +1585,10 @@ p = pathlib.Path(sys.argv[1])
         page.loadAll(tool.id);
         const int beforePopup = notifications.size();
         page.runCommand(page.commandList_->item(0));
-        QTRY_VERIFY_WITH_TIMEOUT(!page.runRecords_.value(tool.id).running, 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(!page.service_->runRecords_.value(tool.id).running, 5000);
         QTest::qWait(40);
         QCOMPARE(notifications.size(), beforePopup);
-        QVERIFY(!page.runRecords_.value(tool.id).failed);
+        QVERIFY(!page.service_->runRecords_.value(tool.id).failed);
         QVERIFY(!database_.toolCommands(tool.id).first().notificationEnabled);
     }
 
@@ -1617,18 +1618,18 @@ p = pathlib.Path(sys.argv[1])
 
         QList<RunNotification> notifications;
         const auto observeNotifications = [this, &notifications](AutomationPage *page) {
-            connect(page->runCoordinator_, &RunCoordinator::notificationReady, this,
+            connect(page->service_->runCoordinator_, &RunCoordinator::notificationReady, this,
                     [&](const RunNotification &value) { notifications.append(value); });
         };
         auto page = std::make_unique<AutomationPage>(&database_);
         observeNotifications(page.get());
         page->loadAll(tool.id);
         page->runCommand(page->commandList_->item(0));
-        QVERIFY(page->activeRuns_.contains(tool.id));
-        const RunId first = page->activeRuns_.value(tool.id);
+        QVERIFY(page->service_->activeRuns_.contains(tool.id));
+        const RunId first = page->service_->activeRuns_.value(tool.id);
         QTRY_VERIFY_WITH_TIMEOUT(
-            page->runRecords_.value(tool.id).status.contains(QStringLiteral("等待本次任务结果")), 5000);
-        QVERIFY(page->runCoordinator_->hasActiveRun(tool.id));
+            page->service_->runRecords_.value(tool.id).status.contains(QStringLiteral("等待本次任务结果")), 5000);
+        QVERIFY(page->service_->runCoordinator_->hasActiveRun(tool.id));
         QVERIFY(page->hasRunningCommands());
 
         auto observed = validState(tool.externalId);
@@ -1636,12 +1637,12 @@ p = pathlib.Path(sys.argv[1])
         observed["orchestrate_run"] = QJsonObject{{"run_id", "another-run"},
                                                   {"command_id", command.stableKey}};
         QVERIFY(writeFile(statePath, QJsonDocument(observed).toJson()));
-        page->refreshStateForTool(tool.id, true);
-        QTRY_COMPARE_WITH_TIMEOUT(page->stateCache_.value(tool.id)
+        page->service_->refreshStateForTool(tool.id);
+        QTRY_COMPARE_WITH_TIMEOUT(page->service_->stateCache_.value(tool.id)
             .value("orchestrate_run").toObject().value("run_id").toString(),
             QStringLiteral("another-run"), 5000);
         QVERIFY(notifications.isEmpty());
-        QVERIFY(page->runCoordinator_->hasActiveRun(tool.id));
+        QVERIFY(page->service_->runCoordinator_->hasActiveRun(tool.id));
         QVERIFY(database_.setCommandNotificationPreference(identity, false));
 
         bool editWarning = false;
@@ -1658,11 +1659,11 @@ p = pathlib.Path(sys.argv[1])
                                                   {"command_id", command.stableKey}};
         observed["result"] = QStringLiteral("running");
         QVERIFY(writeFile(statePath, QJsonDocument(observed).toJson()));
-        page->refreshStateForTool(tool.id, true);
-        QTRY_COMPARE_WITH_TIMEOUT(page->stateCache_.value(tool.id).value("result").toString(),
+        page->service_->refreshStateForTool(tool.id);
+        QTRY_COMPARE_WITH_TIMEOUT(page->service_->stateCache_.value(tool.id).value("result").toString(),
                                   QStringLiteral("running"), 5000);
         QVERIFY(notifications.isEmpty());
-        QVERIFY(page->runCoordinator_->hasActiveRun(tool.id));
+        QVERIFY(page->service_->runCoordinator_->hasActiveRun(tool.id));
 
         // Hiding the page (the tray path uses the same retained page object)
         // does not cancel observation or change the notification snapshot.
@@ -1670,41 +1671,41 @@ p = pathlib.Path(sys.argv[1])
         observed["result"] = QStringLiteral("success");
         observed["summary"] = QStringLiteral("敏感摘要不得进入通知");
         QVERIFY(writeFile(statePath, QJsonDocument(observed).toJson()));
-        page->refreshStateForTool(tool.id, true);
+        page->service_->refreshStateForTool(tool.id);
         QTRY_COMPARE_WITH_TIMEOUT(notifications.size(), 1, 5000);
         QCOMPARE(notifications.first().outcome, RunOutcomeKind::Succeeded);
         QCOMPARE(notifications.first().id, first);
-        QVERIFY(!page->runCoordinator_->hasActiveRun(tool.id));
-        QVERIFY(!page->runRecords_.value(tool.id).running);
-        QVERIFY(!page->runRecords_.value(tool.id).failed);
+        QVERIFY(!page->service_->runCoordinator_->hasActiveRun(tool.id));
+        QVERIFY(!page->service_->runRecords_.value(tool.id).running);
+        QVERIFY(!page->service_->runRecords_.value(tool.id).failed);
 
-        page->refreshStateForTool(tool.id, false);
-        QTRY_VERIFY_WITH_TIMEOUT(!page->stateReadsInFlight_.contains(tool.id), 5000);
+        page->service_->refreshStateForTool(tool.id);
+        QTRY_VERIFY_WITH_TIMEOUT(!page->service_->stateReadsInFlight_.contains(tool.id), 5000);
         QTest::qWait(40);
         QCOMPARE(notifications.size(), 1);
 
         QVERIFY(database_.setCommandNotificationPreference(identity, true));
         page->loadAll(tool.id);
         page->runCommand(page->commandList_->item(0));
-        const RunId second = page->activeRuns_.value(tool.id);
+        const RunId second = page->service_->activeRuns_.value(tool.id);
         QVERIFY(second.isValid() && second != first);
         QTRY_VERIFY_WITH_TIMEOUT(
-            page->runRecords_.value(tool.id).status.contains(QStringLiteral("等待本次任务结果")), 5000);
+            page->service_->runRecords_.value(tool.id).status.contains(QStringLiteral("等待本次任务结果")), 5000);
         observed["result"] = QStringLiteral("failure");
         observed["orchestrate_run"] = QJsonObject{{"run_id", second.toString()},
                                                   {"command_id", command.stableKey}};
         QVERIFY(writeFile(statePath, QJsonDocument(observed).toJson()));
-        page->refreshStateForTool(tool.id, true);
+        page->service_->refreshStateForTool(tool.id);
         QTRY_COMPARE_WITH_TIMEOUT(notifications.size(), 2, 5000);
         QCOMPARE(notifications.last().outcome, RunOutcomeKind::Failed);
-        QVERIFY(page->runRecords_.value(tool.id).failed);
+        QVERIFY(page->service_->runRecords_.value(tool.id).failed);
         QVERIFY(!page->hasRunningCommands());
 
         page->loadAll(tool.id);
         page->runCommand(page->commandList_->item(0));
-        const RunId abandoned = page->activeRuns_.value(tool.id);
+        const RunId abandoned = page->service_->activeRuns_.value(tool.id);
         QTRY_VERIFY_WITH_TIMEOUT(
-            page->runRecords_.value(tool.id).status.contains(QStringLiteral("等待本次任务结果")), 5000);
+            page->service_->runRecords_.value(tool.id).status.contains(QStringLiteral("等待本次任务结果")), 5000);
         page.reset();
         observed["result"] = QStringLiteral("success");
         observed["orchestrate_run"] = QJsonObject{{"run_id", abandoned.toString()},
@@ -1714,7 +1715,7 @@ p = pathlib.Path(sys.argv[1])
         auto replacement = std::make_unique<AutomationPage>(&database_);
         observeNotifications(replacement.get());
         replacement->loadAll(tool.id);
-        QTRY_VERIFY_WITH_TIMEOUT(!replacement->stateReadsInFlight_.contains(tool.id), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(!replacement->service_->stateReadsInFlight_.contains(tool.id), 5000);
         QTest::qWait(50);
         QVERIFY(!replacement->hasRunningCommands());
         QCOMPARE(notifications.size(), 2);
@@ -1763,7 +1764,7 @@ p = pathlib.Path(sys.argv[1])
 
         AutomationPage page(&database_);
         QList<RunNotification> notifications;
-        connect(page.runCoordinator_, &RunCoordinator::notificationReady, this,
+        connect(page.service_->runCoordinator_, &RunCoordinator::notificationReady, this,
                 [&](const RunNotification &value) { notifications.append(value); });
         struct Case {
             QString declarationId;
@@ -1790,7 +1791,7 @@ p = pathlib.Path(sys.argv[1])
             QCOMPARE(page.commandList_->count(), commands.size());
             const int previousNotifications = notifications.size();
             page.runCommand(page.commandList_->item(commandIndex));
-            const RunId runId = page.activeRuns_.value(toolId);
+            const RunId runId = page.service_->activeRuns_.value(toolId);
             QVERIFY(runId.isValid());
             QTRY_COMPARE_WITH_TIMEOUT(notifications.size(), previousNotifications + 1, 15000);
             QCOMPARE(notifications.last().id, runId);
@@ -1798,19 +1799,19 @@ p = pathlib.Path(sys.argv[1])
             QCOMPARE(notifications.last().toolName, tool.name);
             QCOMPARE(notifications.last().commandName, command.name);
 
-            const auto state = page.stateCache_.value(toolId);
+            const auto state = page.service_->stateCache_.value(toolId);
             const auto association = state.value("orchestrate_run").toObject();
             QCOMPARE(association.value("run_id").toString(), runId.toString());
             QCOMPARE(association.value("command_id").toString(), command.stableKey);
             QCOMPARE(state.value("result").toString(), item.result);
             QVERIFY(!QString::fromUtf8(QJsonDocument(state).toJson()).contains("must-not-appear-in-state"));
-            QVERIFY(!page.runRecords_.value(toolId).running);
-            QCOMPARE(page.runRecords_.value(toolId).failed, item.outcome == RunOutcomeKind::Failed);
-            QVERIFY(!page.runCoordinator_->hasActiveRun(toolId));
+            QVERIFY(!page.service_->runRecords_.value(toolId).running);
+            QCOMPARE(page.service_->runRecords_.value(toolId).failed, item.outcome == RunOutcomeKind::Failed);
+            QVERIFY(!page.service_->runCoordinator_->hasActiveRun(toolId));
 
             // Re-reading the same terminal snapshot must not emit a second notification.
-            page.refreshStateForTool(toolId, false);
-            QTRY_VERIFY_WITH_TIMEOUT(!page.stateReadsInFlight_.contains(toolId), 5000);
+            page.service_->refreshStateForTool(toolId);
+            QTRY_VERIFY_WITH_TIMEOUT(!page.service_->stateReadsInFlight_.contains(toolId), 5000);
             QTest::qWait(80);
             QCOMPARE(notifications.size(), previousNotifications + 1);
         }
@@ -1981,13 +1982,13 @@ p = pathlib.Path(sys.argv[1])
 
         AutomationPage page(&database_);
         QList<RunNotification> notifications;
-        connect(page.runCoordinator_, &RunCoordinator::notificationReady, this,
+        connect(page.service_->runCoordinator_, &RunCoordinator::notificationReady, this,
                 [&](const RunNotification &value) { notifications.append(value); });
         page.loadAll(tool.id);
         page.runCommand(page.commandList_->item(0));
-        const RunId finished = page.activeRuns_.value(tool.id);
+        const RunId finished = page.service_->activeRuns_.value(tool.id);
         QVERIFY(finished.isValid());
-        QTRY_VERIFY_WITH_TIMEOUT(page.runRecords_.value(tool.id).indeterminate, 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(page.service_->runRecords_.value(tool.id).indeterminate, 5000);
         QCOMPARE(notifications.size(), 1);
         QCOMPARE(notifications.first().outcome, RunOutcomeKind::Indeterminate);
         QTreeWidgetItem *toolItem = nullptr;
@@ -2001,8 +2002,8 @@ p = pathlib.Path(sys.argv[1])
         QVERIFY(toolItem);
         // Isolate the history-only baseline; any real current state is allowed
         // to supersede it. The late success below must do the same without notifying.
-        page.stateCache_.remove(tool.id);
-        page.stateErrors_.remove(tool.id);
+        page.service_->stateCache_.remove(tool.id);
+        page.service_->stateErrors_.remove(tool.id);
         page.updateToolIcon(toolItem);
         QCOMPARE(toolItem->text(1), QStringLiteral("结果未确认"));
 
@@ -2011,14 +2012,14 @@ p = pathlib.Path(sys.argv[1])
         late["orchestrate_run"] = QJsonObject{{"run_id", finished.toString()},
                                               {"command_id", command.stableKey}};
         QVERIFY(writeFile(statePath, QJsonDocument(late).toJson()));
-        page.refreshStateForTool(tool.id, true);
-        QTRY_COMPARE_WITH_TIMEOUT(page.stateCache_.value(tool.id).value("result").toString(),
+        page.service_->refreshStateForTool(tool.id);
+        QTRY_COMPARE_WITH_TIMEOUT(page.service_->stateCache_.value(tool.id).value("result").toString(),
                                   QStringLiteral("success"), 5000);
         QTest::qWait(60);
         QCOMPARE(notifications.size(), 1);
         QCOMPARE(toolItem->text(1), QStringLiteral("成功"));
-        QVERIFY(page.runRecords_.value(tool.id).indeterminate);
-        QCOMPARE(page.runRecords_.value(tool.id).status, QStringLiteral("结果未确认"));
+        QVERIFY(page.service_->runRecords_.value(tool.id).indeterminate);
+        QCOMPARE(page.service_->runRecords_.value(tool.id).status, QStringLiteral("结果未确认"));
     }
 
     void argumentsAreExpandedOnce()
@@ -2179,34 +2180,34 @@ p = pathlib.Path(sys.argv[1])
         state["expires_at"] = QDateTime::currentDateTimeUtc().addSecs(-1).toString(Qt::ISODate);
         page.renderState(state);
         QVERIFY(page.stateBadge_->text().contains(QStringLiteral("已过期")));
-        page.stateCache_.insert(9999, state);
+        page.service_->stateCache_.insert(9999, state);
         page.selectedToolId_ = 9999;
         page.stateBadge_->setText(QStringLiteral("成功"));
         page.show();
-        page.updateCachedStateExpiry();
+        page.service_->updateCachedStateExpiry();
         QVERIFY(page.stateBadge_->text().contains(QStringLiteral("已过期")));
-        QVERIFY(!page.stateExpiryTimer_->isActive());
+        QVERIFY(!page.service_->stateExpiryTimer_->isActive());
 
         // A cached state still expires without a poll or another state-file read.
         state["summary"] = QStringLiteral("缓存快照");
         state["expires_at"] = QDateTime::currentDateTimeUtc().addMSecs(300).toString(Qt::ISODateWithMs);
-        page.applyStateResult(9999, true, state, {});
-        QVERIFY(page.stateExpiryTimer_->isActive());
-        QVERIFY(page.stateExpiryTimer_->isSingleShot());
+        page.service_->applyStateResult(9999, true, state, {});
+        QVERIFY(page.service_->stateExpiryTimer_->isActive());
+        QVERIFY(page.service_->stateExpiryTimer_->isSingleShot());
         QTRY_VERIFY(page.stateBadge_->text().contains(QStringLiteral("已过期")));
         QVERIFY(page.stateSummary_->text().endsWith(QStringLiteral("上次摘要：缓存快照")));
-        QCOMPARE(page.stateCache_.value(9999), state);
-        QVERIFY(!page.stateExpiryTimer_->isActive());
+        QCOMPARE(page.service_->stateCache_.value(9999), state);
+        QVERIFY(!page.service_->stateExpiryTimer_->isActive());
 
         state["expires_at"] = QDateTime::currentDateTimeUtc().addSecs(60).toString(Qt::ISODate);
-        page.applyStateResult(9999, true, state, {});
-        QVERIFY(page.stateExpiryTimer_->isActive());
-        page.applyStateResult(9999, false, {}, QStringLiteral("读取失败"));
-        QVERIFY(!page.stateExpiryTimer_->isActive());
+        page.service_->applyStateResult(9999, true, state, {});
+        QVERIFY(page.service_->stateExpiryTimer_->isActive());
+        page.service_->applyStateResult(9999, false, {}, QStringLiteral("读取失败"));
+        QVERIFY(!page.service_->stateExpiryTimer_->isActive());
 
         state.remove("expires_at");
-        page.applyStateResult(9999, true, state, {});
-        QVERIFY(!page.stateExpiryTimer_->isActive());
+        page.service_->applyStateResult(9999, true, state, {});
+        QVERIFY(!page.service_->stateExpiryTimer_->isActive());
     }
     void stateReaderValidatesLocalFiles()
     {
@@ -2256,13 +2257,13 @@ p = pathlib.Path(sys.argv[1])
         QVERIFY(database_.saveAutomationTool(tool, {}, &tool.id));
         const auto cleanup = qScopeGuard([&] { database_.deleteAutomationTool(tool.id); });
 
-        page.refreshStateForTool(tool.id, false);
-        QVERIFY(page.stateReadsInFlight_.contains(tool.id));
+        page.service_->refreshStateForTool(tool.id);
+        QVERIFY(page.service_->stateReadsInFlight_.contains(tool.id));
         page.loadToolDetails(tool.id);
         QVERIFY(page.stateBadge_->text().contains(QStringLiteral("读取中")));
-        QTRY_VERIFY_WITH_TIMEOUT(!page.stateReadsInFlight_.contains(tool.id), 4000);
+        QTRY_VERIFY_WITH_TIMEOUT(!page.service_->stateReadsInFlight_.contains(tool.id), 4000);
         QVERIFY(page.stateBadge_->text().contains(QStringLiteral("暂无状态")));
-        QVERIFY(!page.stateExpiryTimer_->isActive());
+        QVERIFY(!page.service_->stateExpiryTimer_->isActive());
         QFile stateFile(tool.statePath);
         QVERIFY(stateFile.open(QIODevice::WriteOnly));
         stateFile.write(QJsonDocument(validState(tool.externalId)).toJson());
@@ -2271,12 +2272,12 @@ p = pathlib.Path(sys.argv[1])
         QVERIFY(refreshButton);
         refreshButton->click();
         QTRY_COMPARE(page.stateSummary_->text(), QStringLiteral("中文状态"));
-        QVERIFY(!page.stateExpiryTimer_->isActive());
+        QVERIFY(!page.service_->stateExpiryTimer_->isActive());
 
-        page.refreshStateForTool(tool.id, true);
+        page.service_->refreshStateForTool(tool.id);
         page.showEmptyDetails();
         page.stateBadge_->setText("selection changed");
-        QTRY_VERIFY_WITH_TIMEOUT(!page.stateReadsInFlight_.contains(tool.id), 4000);
+        QTRY_VERIFY_WITH_TIMEOUT(!page.service_->stateReadsInFlight_.contains(tool.id), 4000);
         QCOMPARE(page.stateBadge_->text(), QStringLiteral("selection changed"));
     }
     void sshReadTimeoutAndRetry()
@@ -2293,30 +2294,30 @@ p = pathlib.Path(sys.argv[1])
         QPointer<QProcess> hangingGuard(hanging);
         hanging->setProgram(QCoreApplication::applicationFilePath());
         hanging->setArguments({"--helper-hang"});
-        page.startStateReadProcess(tool, false, hanging, 100);
-        QVERIFY(page.stateReadsInFlight_.contains(tool.id));
-        QTRY_VERIFY_WITH_TIMEOUT(!page.stateReadsInFlight_.contains(tool.id), 3000);
-        QVERIFY(page.stateErrors_.value(tool.id).contains(QStringLiteral("超时")));
+        page.service_->startStateReadProcess(tool, hanging, 100);
+        QVERIFY(page.service_->stateReadsInFlight_.contains(tool.id));
+        QTRY_VERIFY_WITH_TIMEOUT(!page.service_->stateReadsInFlight_.contains(tool.id), 3000);
+        QVERIFY(page.service_->stateErrors_.value(tool.id).contains(QStringLiteral("超时")));
         QTRY_VERIFY(hangingGuard.isNull());
         auto *retry = new QProcess;
         retry->setProgram(QCoreApplication::applicationFilePath());
         retry->setArguments({"--helper-state"});
-        page.startStateReadProcess(tool, false, retry, 3000);
-        QTRY_VERIFY_WITH_TIMEOUT(!page.stateReadsInFlight_.contains(tool.id), 4000);
-        QVERIFY(!page.stateErrors_.contains(tool.id));
-        QCOMPARE(page.stateCache_.value(tool.id).value("tool_id").toString(), tool.externalId);
+        page.service_->startStateReadProcess(tool, retry, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(!page.service_->stateReadsInFlight_.contains(tool.id), 4000);
+        QVERIFY(!page.service_->stateErrors_.contains(tool.id));
+        QCOMPARE(page.service_->stateCache_.value(tool.id).value("tool_id").toString(), tool.externalId);
         auto *wrongOwner = new QProcess;
         wrongOwner->setProgram(QCoreApplication::applicationFilePath());
         wrongOwner->setArguments({"--helper-other-state"});
-        page.startStateReadProcess(tool, false, wrongOwner, 3000);
-        QTRY_VERIFY_WITH_TIMEOUT(!page.stateReadsInFlight_.contains(tool.id), 4000);
-        QVERIFY(page.stateErrors_.value(tool.id).contains("tool_id"));
-        QVERIFY(!page.stateCache_.contains(tool.id));
+        page.service_->startStateReadProcess(tool, wrongOwner, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(!page.service_->stateReadsInFlight_.contains(tool.id), 4000);
+        QVERIFY(page.service_->stateErrors_.value(tool.id).contains("tool_id"));
+        QVERIFY(!page.service_->stateCache_.contains(tool.id));
         auto *missing = new QProcess;
         missing->setProgram("Z:/nonexistent-orchestrate-test.exe");
-        page.startStateReadProcess(tool, false, missing, 3000);
-        QTRY_VERIFY_WITH_TIMEOUT(!page.stateReadsInFlight_.contains(tool.id), 4000);
-        QVERIFY(page.stateErrors_.contains(tool.id));
+        page.service_->startStateReadProcess(tool, missing, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(!page.service_->stateReadsInFlight_.contains(tool.id), 4000);
+        QVERIFY(page.service_->stateErrors_.contains(tool.id));
         QVERIFY(database_.deleteAutomationTool(tool.id));
     }
     void commandOutputIsBoundedAndDecodedAcrossChunks()
@@ -2335,18 +2336,18 @@ p = pathlib.Path(sys.argv[1])
         QVERIFY(database_.saveAutomationTool(tool, {command}, &tool.id));
         page.loadAll(tool.id);
         page.runCommand(page.commandList_->item(0));
-        QTRY_VERIFY_WITH_TIMEOUT(!page.runRecords_.value(tool.id).running, 5000);
-        const auto output = QString(page.runRecords_.value(tool.id).output).replace("\r\n", "\n");
+        QTRY_VERIFY_WITH_TIMEOUT(!page.service_->runRecords_.value(tool.id).running, 5000);
+        const auto output = QString(page.service_->runRecords_.value(tool.id).output).replace("\r\n", "\n");
         QVERIFY2(output.contains(QString::fromUtf8("中文跨块😀\n")), qPrintable(output));
         QVERIFY(!output.contains(QChar::ReplacementCharacter));
         command.arguments = {"--helper-flood"};
         QVERIFY(database_.saveAutomationTool(tool, {command}, nullptr));
         page.loadAll(tool.id);
         page.runCommand(page.commandList_->item(0));
-        QTRY_VERIFY_WITH_TIMEOUT(!page.runRecords_.value(tool.id).running, 5000);
-        const auto record = page.runRecords_.value(tool.id);
+        QTRY_VERIFY_WITH_TIMEOUT(!page.service_->runRecords_.value(tool.id).running, 5000);
+        const auto record = page.service_->runRecords_.value(tool.id);
         QVERIFY(record.outputTruncated);
-        QVERIFY(record.output.size() <= AutomationPage::maxRunOutputChars);
+        QVERIFY(record.output.size() <= AutomationService::maxRunOutputChars);
         QVERIFY(QString(record.output).replace("\r\n", "\n").endsWith(QStringLiteral("末尾\n")));
         QVERIFY(database_.deleteAutomationTool(tool.id));
     }
@@ -2360,58 +2361,58 @@ p = pathlib.Path(sys.argv[1])
         tool.statePath = "D:/old-state.json";
         QVERIFY(database_.saveAutomationTool(tool, {}, &tool.id));
         const auto cleanup = qScopeGuard([&] { database_.deleteAutomationTool(tool.id); });
-        page.stateCache_.insert(tool.id, validState(tool.externalId));
+        page.service_->stateCache_.insert(tool.id, validState(tool.externalId));
 
         // Start a valid old-registration success response and prove it is in
         // flight before the manifest update. The external id/target stay identical.
         auto *oldRequest = new QProcess;
         oldRequest->setProgram(QCoreApplication::applicationFilePath());
         oldRequest->setArguments({"--helper-state-for", tool.externalId, "250"});
-        page.startStateReadProcess(tool, false, oldRequest, 3000);
-        QTRY_VERIFY_WITH_TIMEOUT(page.stateReadsInFlight_.contains(tool.id), 500);
+        page.service_->startStateReadProcess(tool, oldRequest, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(page.service_->stateReadsInFlight_.contains(tool.id), 500);
         AutomationPage::ParsedManifest manifest;
         manifest.tool = tool;
         manifest.tool.statePath.clear();
         QVERIFY(page.applyManifestUpdate(tool.id, manifest));
-        QVERIFY(!page.stateCache_.contains(tool.id));
+        QVERIFY(!page.service_->stateCache_.contains(tool.id));
 
         auto current = validState(tool.externalId);
         current["summary"] = QStringLiteral("new-cache");
-        page.stateCache_.insert(tool.id, current);
+        page.service_->stateCache_.insert(tool.id, current);
         page.stateBadge_->setText(QStringLiteral("new-page"));
-        QTRY_VERIFY_WITH_TIMEOUT(!page.stateReadsInFlight_.contains(tool.id), 4000);
-        QCOMPARE(page.stateCache_.value(tool.id).value("summary").toString(), QStringLiteral("new-cache"));
-        QCOMPARE(page.stateCache_.value(tool.id).value("result").toString(), QStringLiteral("success"));
+        QTRY_VERIFY_WITH_TIMEOUT(!page.service_->stateReadsInFlight_.contains(tool.id), 4000);
+        QCOMPARE(page.service_->stateCache_.value(tool.id).value("summary").toString(), QStringLiteral("new-cache"));
+        QCOMPARE(page.service_->stateCache_.value(tool.id).value("result").toString(), QStringLiteral("success"));
         QCOMPARE(page.stateBadge_->text(), QStringLiteral("new-page"));
     }
     void logUpdatesAreIncrementalBoundedAndIdleWhenHidden()
     {
         AutomationPage page(&database_); page.resize(1100,800); page.show();
         page.selectedToolId_ = 999;
-        page.runRecords_[999] = {};
-        page.appendRunOutput(999, "Command heading\n");
+        page.service_->runRecords_[999] = {};
+        page.service_->appendRunOutput(999, "Command heading\n");
         page.renderRunRecord();
-        page.appendRunOutput(999, QString(250*1024, 'x'));
+        page.service_->appendRunOutput(999, QString(250*1024, 'x'));
         QElapsedTimer timer; timer.start(); page.renderRunRecord();
         QCoreApplication::processEvents();
         QVERIFY2(timer.elapsed() < 1000, "Appending a long log line blocked the UI");
         QCOMPARE(page.runOutput_->lineWrapMode(), QPlainTextEdit::NoWrap);
-        page.appendRunOutput(999, QString(6*1024, 'x'));
+        page.service_->appendRunOutput(999, QString(6*1024, 'x'));
         page.renderRunRecord();
         timer.restart();
         for(int i=0;i<20;++i) {
-            page.appendRunOutput(999, QString::fromUtf8("中文😀 tail\r"));
-            page.appendRunOutput(999, "\n");
+            page.service_->appendRunOutput(999, QString::fromUtf8("中文😀 tail\r"));
+            page.service_->appendRunOutput(999, "\n");
             page.renderRunRecord();
-            QCOMPARE(page.runOutput_->toPlainText(),page.runRecords_[999].output);
+            QCOMPARE(page.runOutput_->toPlainText(),page.service_->runRecords_[999].output);
         }
         QVERIFY2(timer.elapsed() < 1500, "Incremental log updates blocked the UI");
-        QVERIFY(page.runRecords_[999].output.size()<=256*1024);
+        QVERIFY(page.service_->runRecords_[999].output.size()<=256*1024);
         page.hide();
         const auto previous=page.runOutput_->toPlainText();
-        page.appendRunOutput(999,"hidden output"); page.renderRunRecord();
+        page.service_->appendRunOutput(999,"hidden output"); page.renderRunRecord();
         QCOMPARE(page.runOutput_->toPlainText(),previous);
-        page.show(); QCOMPARE(page.runOutput_->toPlainText(),page.runRecords_[999].output);
+        page.show(); QCOMPARE(page.runOutput_->toPlainText(),page.service_->runRecords_[999].output);
     }
     void fileRequestsBoundConcurrencyTimeoutAndCancellation()
     {

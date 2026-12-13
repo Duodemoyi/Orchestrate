@@ -178,12 +178,16 @@ void ShortcutSettings::applyBinding()
     });
 }
 
+bool ShortcutSettings::changeEnabled(GlobalShortcut &shortcut, AppDatabase &database, bool enabled)
+{
+    return shortcut.apply(enabled, shortcut.binding(), [&](QString *error) {
+        return database.setSetting(shortcut.definition().settingPrefix + "_enabled", enabled ? "true" : "false", error);
+    });
+}
+
 void ShortcutSettings::applyEnabled(bool enabled)
 {
-    if (enabled == shortcut_.enabled()) return;
-    shortcut_.apply(enabled, shortcut_.binding(), [this, enabled](QString *error) {
-        return database_.setSetting(shortcut_.definition().settingPrefix + "_enabled", enabled ? "true" : "false", error);
-    });
+    if (enabled != shortcut_.enabled()) changeEnabled(shortcut_, database_, enabled);
 }
 
 void ShortcutSettings::refresh()

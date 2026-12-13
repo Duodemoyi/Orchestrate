@@ -30,16 +30,16 @@ if ($LASTEXITCODE -ne 0) { throw 'CMake 配置失败' }
 
 1. 更新 `app/CMakeLists.txt` 的应用版本和 [CHANGELOG.md](../CHANGELOG.md)，将最新版本置顶。核对 README、数据库 schema 及升级说明。
 2. 运行 `./app/check.ps1 -Mode all`，检查[跳过用例和原生交互](tests/README.md)。提交源码与文档，确认工作树干净。
-3. 从仓库根目录运行 [package.ps1](package.ps1)。按本机路径传入 `QtRoot`、`MinGWRoot`、`CMakeExe`、`NinjaExe` 和 `QtSourceDir`。后者提供 Qt Base 和 SVG 的许可与第三方声明。
-4. 校验真实 ZIP。下面以 v1.1.0 和 schema 11 为例。发布其他版本时替换两个参数。
+3. 从仓库根目录运行 [package.ps1](package.ps1)。可用 `QtRoot`、`MinGWRoot`、`CMakeExe`、`NinjaExe` 和 `QtSourceDir` 指定路径。未指定时优先使用 `QTDIR`（Qt）、`app/build-qt/CMakeCache.txt` 和 PATH，Qt 源码默认在 Qt 版本目录下的 `Src`。`QtSourceDir` 提供 Qt Base 和 SVG 的许可与第三方声明。
+4. 校验真实 ZIP。下面以 v1.2.0 和 schema 11 为例。发布其他版本时替换两个参数。
 
 ```powershell
 ./app/package.ps1
-python app/tests/verify_package.py v1.1.0 11
+python app/tests/verify_package.py v1.2.0 11
 if ($LASTEXITCODE -ne 0) { throw '便携包验收失败' }
 ```
 
-脚本从 `git archive HEAD` 构建正式版。默认产物为 `dist/Orchestrate-v1.1.0-windows-x64.zip` 和相邻的 `.zip.sha256`、`.build.json`。包内包含主程序、公式组件、更新器、内置工具、运行库和许可，以及 `build-info.json` 和 `files.sha256`。候选包使用 `-OutputDir` 指向 `dist/` 下的新目录，校验器用 `--archive` 指定对应 ZIP。不要覆盖同名原件。
+脚本从 `git archive HEAD` 构建正式版。默认产物为 `dist/Orchestrate-v1.2.0-windows-x64.zip` 和相邻的 `.zip.sha256`、`.build.json`。包内包含主程序、公式组件、更新器、内置工具、运行库、许可和离线版本历史 `CHANGELOG.md`，以及 `build-info.json` 和 `files.sha256`。候选包使用 `-OutputDir` 指向 `dist/` 下的新目录，校验器用 `--archive` 指定对应 ZIP。不要覆盖同名原件。
 
 验收脚本核对版本、图标、构建来源、完整文件清单和哈希，在无 SDK 环境检查公式、开场、主页可见、正常退出及数据库结构。默认按当前 HEAD 比对来源，复核历史包时用独立构建记录确认 `--source-commit` 的完整值。
 

@@ -1697,7 +1697,7 @@ int main(int argc,char **argv) {
     QApplication app(argc,argv); app.setApplicationName("WorkspaceNavigationTest"); app.setOrganizationName("OrchestrateTests");
     app.setApplicationDisplayName(QStringLiteral(ORCHESTRATE_APP_NAME));
     QStandardPaths::setTestModeEnabled(true); app.setStyle("Fusion");
-    for (const auto &font:{"msyh.ttc","msyhbd.ttc","segoeui.ttf","consola.ttf"}) QFontDatabase::addApplicationFont(QStringLiteral("C:/Windows/Fonts/")+font);
+    for (const auto &font:{"msyh.ttc","msyhbd.ttc","segoeui.ttf","consola.ttf"}) TestSupport::loadSystemFont(font);
     UiTheme::install(app); QDir().mkpath(app.applicationDirPath()+"/artifacts");
     if (QFileInfo(app.applicationDirPath()).fileName()!="workspace-navigation-test") return 2;
     if (app.arguments().contains("--resource-probe")) return runResourceProbe(app);

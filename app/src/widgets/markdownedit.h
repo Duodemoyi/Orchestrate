@@ -1,6 +1,7 @@
 #pragma once
 #include "markdowntext.h"
 #include <QFrame>
+#include <memory>
 #include <QHash>
 #include <QPixmap>
 #include <QPointer>
@@ -11,6 +12,7 @@
 class QPlainTextEdit;
 class QToolButton;
 class MathPreview;
+class MarkdownImageController;
 class RecordImageStore;
 class TextColorToolbar;
 
@@ -80,7 +82,7 @@ public:
     void applyColorToSelection(MarkdownText::TextColor color);
     bool insertImageFiles(const QStringList &paths, int targetSourcePos = -1);
     void pickAndInsertImages();
-    bool hasSelectedImage() const { return selectedImageSourceStart_ >= 0; }
+    bool hasSelectedImage() const;
     bool selectImageAtSource(int sourceStart);
     void clearImageSelection();
     bool setSelectedImageAlign(MarkdownText::ImageAlign align);
@@ -116,9 +118,9 @@ protected:
     void mouseReleaseEvent(QMouseEvent *event) override;
 
 private:
-    enum class DragMode { None, Resizing, PendingMove, MovingImage };
-    enum class ResizeHandle { None, TopLeft, TopRight, BottomLeft, BottomRight, MidLeft, MidRight };
-
+    friend class MarkdownImageController;
+    std::unique_ptr<MarkdownImageController> images_;
+    static void applyMinimalDiff(QPlainTextEdit *source, const QString &before, const QString &after);
     void changed(int position, int removed, int added);
     void rememberCursor();
     void activateCursor();
@@ -130,32 +132,13 @@ private:
     int currentTable(int *row = nullptr, int *column = nullptr) const;
     void updateMathStatus();
     void showImageStatus(const QString &message);
-    void updateDragAutoScroll(const QPointF &viewportPos);
-    void stopDragAutoScroll();
-    void onDragAutoScroll();
-
-    QVector<RenderedImageInfo> renderedImages() const;
-    bool findSelectedImage(RenderedImageInfo *out) const;
-    bool imageAtViewportPos(const QPointF &pos, RenderedImageInfo *out) const;
-    ResizeHandle hitResizeHandle(const QRectF &visualRect, const QPointF &pos) const;
-    QVector<QPair<ResizeHandle, QRectF>> resizeHandles(const QRectF &visualRect) const;
-    void updateHoverCursor(const QPointF &pos);
     bool hasColorableSelection() const;
     void updateFloatingToolbars();
     void hideFloatingToolbars();
     bool insertImagesFromMimeData(const QMimeData *data, int targetSourcePos);
     bool insertImageMarkdownList(const QStringList &tokens, int targetSourcePos);
-    bool updateImageToken(int sourceStart, int sourceLength, const QString &id,
-                          const QString &alt, int width, MarkdownText::ImageAlign align);
     void copyImageToClipboard(const RenderedImageInfo &info) const;
     void exportImageDialog(const RenderedImageInfo &info);
-    QRectF blockDocRect(int blockIndex) const;
-    bool computeBlockDropBoundary(const QPointF &viewportPos, int *blockIndex,
-                                  bool *after, qreal *indicatorY, int skipBlock = -1) const;
-    void computeImageDropTarget(const QPointF &viewportPos);
-    void commitImageMove();
-    int maxAllowedImageWidth() const;
-
     QPlainTextEdit *source_;
     MathPreview *math_;
     RecordImageHandler *imageHandler_;
@@ -164,8 +147,6 @@ private:
     QPointer<ImageActionToolbar> imageToolbar_;
     QTimer refreshTimer_;
     QTimer imageStatusTimer_;
-    QTimer autoScrollTimer_;
-    int autoScrollDelta_ = 0;
     QVector<MarkdownText::Block> blocks_;
     QVector<MarkdownText::Rendered> rendered_;
     QVector<int> offsets_;
@@ -175,29 +156,4 @@ private:
     bool cursorActivated_ = false;
     int renderedCount_ = 0;
     int lastViewportWidth_ = 0;
-
-    int selectedImageSourceStart_ = -1;
-    DragMode dragMode_ = DragMode::None;
-    ResizeHandle resizeHandle_ = ResizeHandle::None;
-    QPointF dragStartPos_;
-    QPointF dragCurrentPos_;
-    qreal resizeStartWidth_ = 0;
-    qreal resizeAspect_ = 1.0;
-    int liveResizeWidth_ = 0;
-    int liveResizeHeight_ = 0;
-    bool resizeMoved_ = false;
-    int resizeViewPos_ = -1;
-    int resizeSourceStart_ = -1;
-    int resizeSourceLength_ = 0;
-    QString resizeImageId_;
-    QString resizeImageAlt_;
-    MarkdownText::ImageAlign resizeAlign_ = MarkdownText::ImageAlign::Center;
-
-    int moveTargetBlock_ = -1;
-    bool moveAfterBlock_ = false;
-    QRectF moveIndicatorRect_;
-
-    bool externalFileDragActive_ = false;
-    QPointF externalDragPos_;
-    qreal externalDropIndicatorY_ = -1;
 };

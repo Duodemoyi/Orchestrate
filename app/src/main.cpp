@@ -1,5 +1,6 @@
 #include "ui/theme.h"
 #include "mainwindow.h"
+#include "data/workspacebackup.h"
 #include "startupcoordinator.h"
 #include "version.h"
 #include "platform/instancelock.h"
@@ -16,7 +17,10 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QProcess>
 #include <QSaveFile>
+
+static int runWorkspace(QApplication &app, std::shared_ptr<WorkspaceBackup> &restore);
 
 int main(int argc, char *argv[])
 {
@@ -30,13 +34,46 @@ int main(int argc, char *argv[])
     QApplication::setApplicationVersion(QStringLiteral(ORCHESTRATE_VERSION));
     QApplication::setOrganizationName(QStringLiteral("Orchestrate"));
 
-    InstanceLock instance(QCoreApplication::applicationDirPath());
-    if (!instance.acquired()) {
+    const QDir root(app.applicationDirPath());
+    auto instance = std::make_unique<InstanceLock>(root.path());
+    if (!instance->acquired()) {
         QMessageBox::information(nullptr, app.applicationDisplayName(),
             QStringLiteral("此目录的 %1 已在运行或正在更新。请从系统托盘打开。").arg(app.applicationDisplayName()));
         return 1;
     }
 
+    if (const auto pending = WorkspaceBackup::pendingRestore(root); !pending.isEmpty()) {
+        QMessageBox::critical(nullptr, app.applicationDisplayName(), pending);
+        return 1;
+    }
+    std::shared_ptr<WorkspaceBackup> restore;
+    const int result = runWorkspace(app, restore);
+    if (!restore) return result;
+
+    // The window, worker owners and SQLite connection are gone. Keep the
+    // installation mutex until the complete replacement or rollback is done.
+    const auto error = restore->install([](QString *message) {
+        AppDatabase probe;
+        return probe.open(message);
+    });
+    if (!error.isEmpty()) {
+        QMessageBox::critical(nullptr, QStringLiteral("未完成恢复"), error);
+        if (!WorkspaceBackup::pendingRestore(root).isEmpty()) return 1;
+    } else {
+        QMessageBox::information(nullptr, QStringLiteral("已恢复工作台"),
+            QStringLiteral("恢复前的数据保存在以下目录，确认无误后可自行移除。\n%1")
+                .arg(QDir::toNativeSeparators(restore->previousDirectory())));
+    }
+    instance.reset();
+    if (!QProcess::startDetached(app.applicationFilePath(), {}, root.path())) {
+        QMessageBox::warning(nullptr, app.applicationDisplayName(), QStringLiteral("无法自动重启，请手动打开工作台。"));
+        return 1;
+    }
+    return error.isEmpty() ? 0 : 1;
+}
+
+static int runWorkspace(QApplication &app, std::shared_ptr<WorkspaceBackup> &restore)
+{
     // Keep the first skeleton predictable across Windows themes.
     if (QStyleFactory::keys().contains(QStringLiteral("Fusion"))) {
         app.setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
@@ -94,5 +131,7 @@ int main(int argc, char *argv[])
         window.showMainWindow();
     }
 
-    return app.exec();
+    const int result = app.exec();
+    restore = window.pendingRestore();
+    return result;
 }

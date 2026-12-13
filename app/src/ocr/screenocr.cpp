@@ -1,3 +1,4 @@
+#include "platform/systemprogram.h"
 #include "screenocr.h"
 #include "platform/windowactivation.h"
 #include "ui/theme.h"
@@ -523,8 +524,7 @@ void ScreenOcr::startRecognition(const QImage &image, const QPoint &anchor)
             else reportFailure(QStringLiteral("Windows 文字识别失败，请检查系统 OCR 语言组件后重试。"), anchor);
         }
     });
-    const auto powershell = QDir(qEnvironmentVariable("SystemRoot", "C:/Windows"))
-                                .filePath("System32/WindowsPowerShell/v1.0/powershell.exe");
+    const auto powershell = systemProgram(QStringLiteral("WindowsPowerShell/v1.0/powershell.exe"));
     worker->start(powershell, {"-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", QString::fromLatin1(encoded)});
     if (worker_ != worker) return;
     showBusy(anchor);

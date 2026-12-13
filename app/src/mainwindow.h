@@ -18,18 +18,17 @@ class GlobalShortcut;
 class HomePage;
 class NavigationSidebar;
 class QCloseEvent;
-class QComboBox;
 class QFrame;
 class QLabel;
 class QNetworkAccessManager;
 class QPushButton;
-class QScrollArea;
 class QStackedWidget;
 class QSystemTrayIcon;
 class QTimer;
 class SkinLibrary;
-class UpdateWidget;
+class SettingsPage;
 class WorkspaceBackground;
+class WorkspaceBackup;
 class WorkspaceNavigator;
 class WorkspaceRepository;
 
@@ -44,6 +43,7 @@ public:
     ~MainWindow() override;
     bool ready() const { return database_.isOpen(); }
     bool mainWindowVisible() const;
+    std::shared_ptr<WorkspaceBackup> pendingRestore() const { return pendingRestore_; }
     void showMainWindow();
     bool showHome(QString *errorMessage = nullptr);
     WorkspacePage currentPage() const;
@@ -64,13 +64,9 @@ private:
     bool savePendingChanges();
     void buildUi();
     void buildNavigation();
-    QScrollArea *makeSettingsPage();
-    QFrame *makeAppearanceSection(QWidget *parent);
-    QFrame *makeRuntimeSection(QWidget *parent);
     void applyAppearance(const QString &palette, const QString &layout);
     void updateBackground();
     void refreshBatteryPower();
-    bool selectPalette(const QString &id, QString *error);
     void openSkinManager(QWidget *source);
     void buildTray();
     QuickClipboard &quickClipboard(ClipboardPage *page);
@@ -81,22 +77,19 @@ private:
     void updateSidebarAppearance(bool collapsed, bool animated = false);
     void quitApplication();
     void installUpdate();
-    void refreshAutoStartSettings(const QString &error = QString());
+    void transferWorkspace(bool restore);
+    std::shared_ptr<WorkspaceBackup> pendingRestore_;
     void setAvailableUpdate(const QString &tag);
     void openUpdatesPage();
     void setStartupInProgress(bool active);
 
     AppDatabase database_;
     std::unique_ptr<AutoStart> autoStart_;
-    QPushButton *autoStartToggle_ = nullptr;
-    QLabel *autoStartStatus_ = nullptr;
-    QPushButton *systemStartupButton_ = nullptr;
     NavigationSidebar *sidebar_ = nullptr;
     WorkspaceBackground *background_ = nullptr;
     std::function<std::optional<bool>()> readBatteryPower_;
     bool onBattery_ = false;
     bool backgroundEnabled_ = true;
-    QLabel *backgroundPowerHint_ = nullptr;
     SkinLibrary *skinLibrary_ = nullptr;
     GlobalShortcut *globalShortcut_ = nullptr;
     GlobalShortcut *ocrShortcut_ = nullptr;
@@ -110,9 +103,7 @@ private:
     std::unique_ptr<WorkspaceNavigator> navigator_;
     QStackedWidget *pageStack_ = nullptr;
     ContentWorkspace *settingsWorkspace_ = nullptr;
-    QScrollArea *settingsScroll_ = nullptr;
-    QComboBox *paletteChoice_ = nullptr;
-    UpdateWidget *updateWidget_ = nullptr;
+    SettingsPage *settingsPage_ = nullptr;
     QSystemTrayIcon *trayIcon_ = nullptr;
     std::unique_ptr<DesktopNotificationService> desktopNotifications_;
     QAction *updateAction_ = nullptr;

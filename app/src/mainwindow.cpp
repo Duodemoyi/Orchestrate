@@ -3,6 +3,9 @@
 #include "startupcoordinator.h"
 #include "version.h"
 
+#include "pages/settingspage.h"
+#include "pages/backupdialog.h"
+#include "pages/demorecord.h"
 #include "pages/automationpage.h"
 #include "pages/homepage.h"
 #include "pages/projectspage.h"
@@ -18,12 +21,10 @@
 #include "ui/motion.h"
 #include "ui/navigationsidebar.h"
 #include "ui/pagetransition.h"
-#include "ui/settingsform.h"
 #include "ui/skinlibrary.h"
 #include "ui/skinmanagerdialog.h"
 #include "ui/workspacebackground.h"
 #include "widgets/recordimagestore.h"
-#include "widgets/shortcutsettings.h"
 #include "update/updatewidget.h"
 #include "workspacenavigator.h"
 #include "data/workspacerepository.h"
@@ -31,21 +32,16 @@
 #include <QAction>
 #include <QPixmap>
 #include <QApplication>
-#include <QComboBox>
 #include <QCloseEvent>
 #include <QDebug>
-#include <QDesktopServices>
 #include <QDir>
 #include <QFileInfo>
 #include <QFrame>
-#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
-#include <QScrollArea>
-#include <QScrollBar>
 #include <QSizePolicy>
 #include <QSignalBlocker>
 #include <QStackedWidget>
@@ -57,6 +53,7 @@
 #include <QUrl>
 #include <QWidget>
 #include <QWindow>
+#include <algorithm>
 #include <utility>
 
 #ifdef Q_OS_WIN
@@ -67,18 +64,10 @@
 #endif
 
 
+using namespace Preferences;
+
 namespace {
-
-constexpr int MaxSkinLabelWidth = 220;
-
-const QString PaletteSetting = QStringLiteral("appearance_palette");
-const QString LayoutSetting = QStringLiteral("appearance_layout");
-const QString MotionSetting = QStringLiteral("appearance_motion");
-const QString BackgroundSetting = QStringLiteral("appearance_background");
-const QString CloseToTraySetting = QStringLiteral("close_to_tray");
 const QString SkinManagerKey = QStringLiteral("skin-library");
-const QString SystemMotion = QStringLiteral("system");
-const QString DisabledMotion = QStringLiteral("off");
 
 std::optional<bool> systemBatteryPower()
 {
@@ -92,45 +81,6 @@ std::optional<bool> systemBatteryPower()
     return std::nullopt;
 }
 
-UiMotion::Preference motionPreference(const QString &value)
-{
-    return value == DisabledMotion ? UiMotion::Preference::Off : UiMotion::Preference::FollowSystem;
-}
-
-QString currentMotionValue()
-{
-    return UiMotion::instance().preference() == UiMotion::Preference::Off ? DisabledMotion : SystemMotion;
-}
-
-QFrame *makeSection(QWidget *parent)
-{
-    auto *card = new QFrame(parent);
-    UiTheme::setSurface(card, "section");
-    return card;
-}
-
-void syncPaletteChoice(QComboBox *choice)
-{
-    const QSignalBlocker blocker(choice);
-    choice->setCurrentIndex(choice->findData(UiTheme::paletteId()));
-    choice->setToolTip(choice->currentData(Qt::ToolTipRole).toString());
-}
-
-void fillPaletteChoices(QComboBox *choice, const QList<SkinTheme> &installed)
-{
-    const QSignalBlocker blocker(choice);
-    choice->clear();
-    for (const auto &palette : UiTheme::builtInPalettes())
-        choice->addItem(UiTheme::paletteSwatch(palette.id), palette.name, palette.id);
-    for (const SkinTheme &skin : installed) {
-        const QString label = choice->fontMetrics().elidedText(skin.name, Qt::ElideRight, MaxSkinLabelWidth);
-        choice->addItem(UiTheme::paletteSwatch(skin.id), label, skin.id);
-        const int row = choice->count() - 1;
-        choice->setItemData(row, QStringLiteral("<qt>%1</qt>").arg(skin.name.toHtmlEscaped()), Qt::ToolTipRole);
-        choice->setItemData(row, skin.name, Qt::AccessibleTextRole);
-    }
-    syncPaletteChoice(choice);
-}
 } // namespace
 
 MainWindow::MainWindow(QWidget *parent, std::unique_ptr<AutoStart> autoStart, QNetworkAccessManager *skinNetwork,
@@ -151,7 +101,16 @@ MainWindow::MainWindow(QWidget *parent, std::unique_ptr<AutoStart> autoStart, QN
         message->setTextFormat(Qt::PlainText);
         message->setWordWrap(true);
         message->setMargin(32);
-        setCentralWidget(message);
+        auto *recovery = new QWidget(this);
+        auto *layout = new QVBoxLayout(recovery);
+        layout->addWidget(message);
+        auto *restore = new QPushButton(QStringLiteral("从备份恢复…"), recovery);
+        restore->setObjectName("restoreWorkspace");
+        UiTheme::setRole(restore, "primary");
+        connect(restore, &QPushButton::clicked, this, [this] { transferWorkspace(true); });
+        layout->addWidget(restore, 0, Qt::AlignCenter);
+        layout->addStretch();
+        setCentralWidget(recovery);
         closeToTray_ = false;
         return;
     }
@@ -272,13 +231,10 @@ MainWindow::~MainWindow()
     delete std::exchange(screenOcr_, nullptr);
     delete std::exchange(skinLibrary_, nullptr);
     background_ = nullptr;
-    backgroundPowerHint_ = nullptr;
     sidebar_ = nullptr;
     pageStack_ = nullptr;
     settingsWorkspace_ = nullptr;
-    settingsScroll_ = nullptr;
-    paletteChoice_ = nullptr;
-    updateWidget_ = nullptr;
+    settingsPage_ = nullptr;
     delete takeCentralWidget();
 }
 
@@ -383,145 +339,6 @@ void MainWindow::updateSidebarAppearance(bool collapsed, bool animated)
     sidebarToggleButton_->setToolTip(action);
 }
 
-QFrame *MainWindow::makeAppearanceSection(QWidget *parent)
-{
-    auto *section = makeSection(parent);
-    section->setObjectName(QStringLiteral("settingsAppearanceSection"));
-    auto *body = new QVBoxLayout(section);
-    UiTheme::setLayoutMetrics(body, {0, 0, 0, 20}, 12);
-    auto *heading = new QHBoxLayout;
-    UiTheme::setLayoutMetrics(heading, {0, 0, 0, 0}, 16);
-    auto *title = new QLabel(QStringLiteral("风格与布局"), section);
-    title->setObjectName(QStringLiteral("cardTitle"));
-    heading->addWidget(title);
-    auto *manage = new QPushButton(UiTheme::icon(QStringLiteral("theme-library")), QStringLiteral("浏览主题库"), section);
-    manage->setObjectName(QStringLiteral("manageSkinsButton"));
-    UiTheme::setRole(manage, "primary");
-    manage->setIconSize(QSize(20, 20));
-    manage->setCursor(Qt::PointingHandCursor);
-    heading->addWidget(manage);
-    auto *previewNotice = new QPushButton(QStringLiteral("预览任务提醒"), section);
-    previewNotice->setObjectName(QStringLiteral("previewTaskNotification"));
-    previewNotice->setCursor(Qt::PointingHandCursor);
-    UiTheme::setRole(previewNotice, "quiet");
-    heading->addWidget(previewNotice);
-    connect(previewNotice, &QPushButton::clicked, this, [this] {
-        if (desktopNotifications_) desktopNotifications_->preview();
-    });
-    heading->addStretch();
-    body->addLayout(heading);
-    auto *samplesAndChoices = new QHBoxLayout;
-    UiTheme::setLayoutMetrics(samplesAndChoices, {0, 0, 0, 0}, 28);
-    samplesAndChoices->addWidget(UiTheme::createAppearancePreview(section), 3, Qt::AlignTop);
-    auto *choices = new QWidget(section);
-    choices->setMaximumWidth(400);
-    auto *options = new QGridLayout(choices);
-    SettingsForm::configure(*options, SettingsForm::ControlColumn);
-    options->setVerticalSpacing(12);
-    samplesAndChoices->addWidget(choices, 2, Qt::AlignVCenter);
-    body->addLayout(samplesAndChoices);
-
-    auto *palette = new QComboBox(choices);
-    paletteChoice_ = palette;
-    palette->setObjectName(QStringLiteral("appearancePalette"));
-    auto *layout = new QComboBox(choices);
-    layout->setObjectName(QStringLiteral("appearanceLayout"));
-    layout->addItem(UiTheme::icon("layout-standard"), QStringLiteral("标准"), QStringLiteral("standard"));
-    layout->addItem(UiTheme::icon("layout-compact"), QStringLiteral("紧凑"), QStringLiteral("compact"));
-    auto *motion = new QComboBox(choices);
-    motion->setObjectName(QStringLiteral("appearanceMotion"));
-    motion->addItem(QStringLiteral("跟随系统"), SystemMotion);
-    motion->addItem(QStringLiteral("关闭"), DisabledMotion);
-    motion->setCurrentIndex(motion->findData(currentMotionValue()));
-
-    auto *background = SettingsForm::makeToggle(choices, QStringLiteral("appearanceBackground"), backgroundEnabled_);
-    background->setToolTip(QStringLiteral("使用电池时自动关闭背景，接通电源后恢复。"));
-    background->setAccessibleDescription(background->toolTip());
-    for (auto *choice : {palette, layout, motion}) {
-        UiTheme::styleAppearanceChoice(choice);
-        choice->setSizeAdjustPolicy(QComboBox::AdjustToContents);
-        choice->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
-    }
-    layout->setCurrentIndex(layout->findData(UiTheme::layoutId()));
-    SettingsForm::addRow(*options, 0, QStringLiteral("风格"), palette);
-    SettingsForm::addRow(*options, 1, QStringLiteral("布局"), layout);
-    connect(palette, &QComboBox::currentIndexChanged, this, [this, palette](int index) {
-        if (index < 0) return;
-        QString error;
-        if (!selectPalette(palette->currentData().toString(), &error)) {
-            syncPaletteChoice(palette);
-            QMessageBox::warning(this, QStringLiteral("无法保存外观设置"), error);
-        }
-    });
-    connect(layout, &QComboBox::currentIndexChanged, this, [this, layout](int index) {
-        if (index < 0) return;
-        const QString id = layout->currentData().toString();
-        QString error;
-        if (!database_.setSetting(LayoutSetting, id, &error)) {
-            const QSignalBlocker blocker(layout);
-            layout->setCurrentIndex(layout->findData(UiTheme::layoutId()));
-            QMessageBox::warning(this, QStringLiteral("无法保存外观设置"), error);
-            return;
-        }
-        applyAppearance(UiTheme::paletteId(), id);
-    });
-    SettingsForm::addRow(*options, 2, QStringLiteral("界面动效"), motion);
-    SettingsForm::addRow(*options, 3, QStringLiteral("皮肤背景"), background);
-    options->setAlignment(background, Qt::AlignRight);
-    backgroundPowerHint_ = new QLabel(QStringLiteral("正在使用电池，接通电源后恢复背景。"), choices);
-    backgroundPowerHint_->setObjectName(QStringLiteral("backgroundPowerHint"));
-    backgroundPowerHint_->setWordWrap(true);
-    UiTheme::setRole(backgroundPowerHint_, "muted");
-    options->addWidget(backgroundPowerHint_, 4, SettingsForm::LabelColumn, 1, SettingsForm::ColumnCount);
-    backgroundPowerHint_->setVisible(onBattery_ && backgroundEnabled_);
-    auto *motionStatus = SettingsForm::addStatus(*options, 5, QStringLiteral("appearanceMotionStatus"), choices);
-    connect(background, &QPushButton::toggled, this, [this, background, motionStatus](bool enabled) {
-        QString error;
-        if (!database_.setSetting(BackgroundSetting, enabled ? QStringLiteral("on") : QStringLiteral("off"), &error)) {
-            SettingsForm::setToggleValue(*background, backgroundEnabled_);
-            motionStatus->setText(QStringLiteral("无法保存皮肤背景设置，请检查数据目录的写入权限后重试。"));
-            motionStatus->show();
-            return;
-        }
-        backgroundEnabled_ = enabled;
-        updateBackground();
-        motionStatus->hide();
-    });
-    connect(motion, &QComboBox::currentIndexChanged, this, [this, motion, motionStatus](int index) {
-        if (index < 0) return;
-        const QString value = motion->currentData().toString();
-        QString error;
-        if (!database_.setSetting(MotionSetting, value, &error)) {
-            const QSignalBlocker blocker(motion);
-            motion->setCurrentIndex(motion->findData(currentMotionValue()));
-            motionStatus->setText(QStringLiteral("无法保存界面动效设置，请检查数据目录的写入权限后重试。"));
-            motionStatus->show();
-            qWarning().noquote() << QStringLiteral("保存界面动效设置失败") << error;
-            return;
-        }
-        UiMotion::instance().setPreference(motionPreference(value));
-        motionStatus->clear();
-        motionStatus->hide();
-    });
-    palette->ensurePolished();
-    fillPaletteChoices(palette, UiTheme::installedThemes());
-
-    QWidget::setTabOrder(manage, previewNotice);
-    QWidget::setTabOrder(previewNotice, palette);
-    QWidget::setTabOrder(palette, layout);
-    QWidget::setTabOrder(layout, motion);
-    QWidget::setTabOrder(motion, background);
-    connect(manage, &QPushButton::clicked, this, [this, manage] { openSkinManager(manage); });
-
-    connect(skinLibrary_, &SkinLibrary::installedChanged, section, [this, palette] {
-        const auto installed = skinLibrary_->installedThemes();
-        UiTheme::setInstalledThemes(installed);
-        applyAppearance(UiTheme::paletteId(), UiTheme::layoutId());
-        fillPaletteChoices(palette, installed);
-    });
-    return section;
-}
-
 void MainWindow::applyAppearance(const QString &palette, const QString &layout)
 {
     UiTheme::apply(*qApp, palette, layout);
@@ -539,7 +356,7 @@ void MainWindow::applyAppearance(const QString &palette, const QString &layout)
 
 void MainWindow::updateBackground()
 {
-    if (backgroundPowerHint_) backgroundPowerHint_->setVisible(onBattery_ && backgroundEnabled_);
+    if (settingsPage_) settingsPage_->setOnBattery(onBattery_);
     if (background_) background_->setBackground(backgroundEnabled_ && !onBattery_
         ? UiTheme::workspaceBackground() : SkinBackground{});
 }
@@ -565,7 +382,7 @@ void MainWindow::showEvent(QShowEvent *event)
 void MainWindow::openSkinManager(QWidget *source)
 {
     if (settingsWorkspace_->activate(SkinManagerKey, source)) return;
-    const auto activate = [this](const QString &id, QString *error) { return selectPalette(id, error); };
+    const auto activate = [this](const QString &id, QString *error) { return settingsPage_->selectPalette(id, error); };
     const auto remove = [this](const QString &id, QString *error) {
         if (id != UiTheme::paletteId()) return skinLibrary_->removeTheme(id, error);
         return skinLibrary_->removeTheme(id, error, [this](QString *saveError) {
@@ -585,107 +402,25 @@ void MainWindow::openSkinManager(QWidget *source)
     dialog->refreshCatalog();
 }
 
-bool MainWindow::selectPalette(const QString &id, QString *error)
-{
-    if (id == UiTheme::paletteId()) return true;
-    if (!database_.setSetting(PaletteSetting, id, error)) return false;
-    applyAppearance(id, UiTheme::layoutId());
-    syncPaletteChoice(paletteChoice_);
-    return true;
-}
-
-QFrame *MainWindow::makeRuntimeSection(QWidget *parent)
-{
-    auto *section = makeSection(parent);
-    section->setObjectName(QStringLiteral("settingsRuntimeSection"));
-    auto *body = new QVBoxLayout(section);
-    UiTheme::setLayoutMetrics(body, {0, 0, 0, 20}, 12);
-    auto *title = new QLabel(QStringLiteral("运行与托盘"), section);
-    title->setObjectName(QStringLiteral("cardTitle"));
-    body->addWidget(title);
-
-    auto *options = new QGridLayout;
-    SettingsForm::configure(*options);
-    body->addLayout(options);
-    autoStartToggle_ = SettingsForm::makeToggle(section, QStringLiteral("autoStartEnabled"), false);
-    SettingsForm::addRow(*options, 0, QStringLiteral("开机自动启动"), autoStartToggle_);
-    autoStartStatus_ = SettingsForm::addStatus(*options, 1, QStringLiteral("autoStartStatus"), section);
-    systemStartupButton_ = new QPushButton(QStringLiteral("打开 Windows 启动应用设置"), section);
-    systemStartupButton_->setObjectName(QStringLiteral("openWindowsStartupSettings"));
-    options->addWidget(systemStartupButton_, 2, SettingsForm::LabelColumn, 1, SettingsForm::ColumnCount, Qt::AlignLeft);
-    connect(autoStartToggle_, &QPushButton::toggled, this, [this](bool enabled) {
-        QString error;
-        autoStart_->setEnabled(enabled, &error);
-        refreshAutoStartSettings(error);
-    });
-    connect(systemStartupButton_, &QPushButton::clicked, this, [this] {
-        if (!QDesktopServices::openUrl(QUrl(QStringLiteral("ms-settings:startupapps"))))
-            refreshAutoStartSettings(QStringLiteral("无法打开系统设置，请手动进入 Windows 设置 → 应用 → 启动。"));
-    });
-    refreshAutoStartSettings();
-
-    auto *trayToggle = SettingsForm::makeToggle(section, QStringLiteral("closeToTrayEnabled"), closeToTray_);
-    SettingsForm::addRow(*options, 3, QStringLiteral("关闭窗口时驻留托盘"), trayToggle);
-    auto *trayStatus = SettingsForm::addStatus(*options, 4, QStringLiteral("closeToTrayStatus"), section);
-    connect(trayToggle, &QPushButton::toggled, this, [this, trayToggle, trayStatus](bool enabled) {
-        QString error;
-        if (!database_.setSetting(CloseToTraySetting, enabled ? QStringLiteral("true") : QStringLiteral("false"), &error)) {
-            SettingsForm::setToggleValue(*trayToggle, closeToTray_);
-            trayStatus->setText(QStringLiteral("无法保存托盘设置。\n") + error);
-            trayStatus->show();
-            return;
-        }
-        closeToTray_ = enabled;
-        trayStatus->clear();
-        trayStatus->hide();
-    });
-    auto *shortcuts = new QVBoxLayout;
-    UiTheme::setLayoutMetrics(shortcuts, {0, 4, 0, 0}, 8);
-    shortcuts->addWidget(new ShortcutSettings(*globalShortcut_, database_, section));
-    shortcuts->addWidget(new ShortcutSettings(*ocrShortcut_, database_, section));
-    shortcuts->addWidget(new ShortcutSettings(*clipboardShortcut_, database_, section));
-    body->addLayout(shortcuts);
-    return section;
-}
-
-QScrollArea *MainWindow::makeSettingsPage()
-{
-    auto *page = new QWidget(pageStack_);
-    page->setObjectName(QStringLiteral("settingsPage"));
-    auto *pageLayout = new QVBoxLayout(page);
-    UiTheme::setLayoutMetrics(pageLayout, {30, 24, 30, 22}, 18);
-    pageLayout->addWidget(makeAppearanceSection(page));
-    pageLayout->addWidget(makeRuntimeSection(page));
-
-    updateWidget_ = new UpdateWidget(page);
-    updateWidget_->setAccessibleName(QStringLiteral("版本与更新"));
-    updateWidget_->setFocusPolicy(Qt::ClickFocus);
-    UiTheme::setSurface(updateWidget_, "content");
-    UiTheme::setLayoutMetrics(updateWidget_->layout(), {0, 0, 0, 0}, 12);
-    connect(updateWidget_, &UpdateWidget::installRequested, this, &MainWindow::installUpdate);
-    connect(updateWidget_, &UpdateWidget::updateAvailableChanged, this, &MainWindow::setAvailableUpdate);
-    connect(updateWidget_, &UpdateWidget::updateNotificationRequested, this, [this](const QString &tag) {
-        if (trayIcon_ && trayIcon_->isVisible() && QSystemTrayIcon::supportsMessages())
-            trayIcon_->showMessage(QStringLiteral("%1 有新版本").arg(QApplication::applicationDisplayName()),
-                QStringLiteral("%1 已发布。打开“设置 → 版本与更新”查看说明并下载。").arg(tag),
-                QSystemTrayIcon::Information, 8000);
-    });
-    pageLayout->addWidget(updateWidget_);
-    pageLayout->addStretch();
-
-    auto *scroll = new QScrollArea(pageStack_);
-    scroll->setObjectName(QStringLiteral("settingsScroll"));
-    scroll->setWidgetResizable(true);
-    scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setWidget(page);
-    return scroll;
-}
-
 void MainWindow::buildTray()
 {
     const QString appName = QApplication::applicationDisplayName();
     trayIcon_ = new QSystemTrayIcon(QApplication::windowIcon(), this);
-    desktopNotifications_ = std::make_unique<DesktopNotificationService>(this);
+    desktopNotifications_ = std::make_unique<DesktopNotificationService>(this, [this](const RunNotification &notice) {
+        if (!navigator_ || startupInProgress_) return;
+        showMainWindow();
+        QString error;
+        const auto tools = database_.automationTools(0, &error);
+        if (error.isEmpty()) {
+            const auto it = std::find_if(tools.cbegin(), tools.cend(), [&](const auto &tool) {
+                return tool.id == notice.toolDatabaseId
+                    && (notice.toolKey.isEmpty() || ToolIdentity::fromTool(tool).canonicalKey() == notice.toolKey);
+            });
+            if (it == tools.cend()) error = QStringLiteral("原工具已移除或执行目标已变更，无法打开。");
+            else navigator_->openTool(ToolIdentity::fromTool(*it), AccessOrigin::UserOpen, &error);
+        }
+        if (!error.isEmpty()) statusBar()->showMessage(error, 10000);
+    });
     trayIcon_->setToolTip(appName);
 
     auto *trayMenu = new QMenu(this);
@@ -778,13 +513,47 @@ bool MainWindow::switchToPage(WorkspacePage page, bool confirmLeave, QString *er
                 quickClipboard_->hide();
         });
 
-        settingsScroll_ = makeSettingsPage();
-        settingsWorkspace_ = addWorkspace(settingsScroll_, WorkspacePage::Settings);
+        settingsPage_ = new SettingsPage(database_, *autoStart_, skinLibrary_,
+            {globalShortcut_, ocrShortcut_, clipboardShortcut_}, backgroundEnabled_, closeToTray_, pageStack_);
+        settingsPage_->setOnBattery(onBattery_);
+        connect(settingsPage_, &SettingsPage::backupRequested, this, [this] { transferWorkspace(false); });
+        connect(settingsPage_, &SettingsPage::restoreRequested, this, [this] { transferWorkspace(true); });
+        connect(settingsPage_, &SettingsPage::appearanceChanged, this, &MainWindow::applyAppearance);
+        connect(settingsPage_, &SettingsPage::manageSkinsRequested, this, &MainWindow::openSkinManager);
+        connect(settingsPage_, &SettingsPage::previewRequested, this, [this] {
+            if (desktopNotifications_) desktopNotifications_->preview();
+        });
+        connect(settingsPage_, &SettingsPage::backgroundChanged, this, [this](bool enabled) {
+            backgroundEnabled_ = enabled;
+            updateBackground();
+        });
+        connect(settingsPage_, &SettingsPage::closeToTrayChanged, this, [this](bool enabled) { closeToTray_ = enabled; });
+        connect(settingsPage_->updates(), &UpdateWidget::installRequested, this, &MainWindow::installUpdate);
+        connect(settingsPage_->updates(), &UpdateWidget::updateAvailableChanged, this, &MainWindow::setAvailableUpdate);
+        connect(settingsPage_->updates(), &UpdateWidget::updateNotificationRequested, this, [this](const QString &tag) {
+            if (trayIcon_ && trayIcon_->isVisible() && QSystemTrayIcon::supportsMessages())
+                trayIcon_->showMessage(QStringLiteral("%1 有新版本").arg(QApplication::applicationDisplayName()),
+                    QStringLiteral("%1 已发布。打开“设置 → 版本与更新”查看说明并下载。").arg(tag),
+                    QSystemTrayIcon::Information, 8000);
+        });
+        settingsWorkspace_ = addWorkspace(settingsPage_, WorkspacePage::Settings);
         settingsWorkspace_->setObjectName(QStringLiteral("settingsWorkspace"));
 
         navigator_ = std::make_unique<WorkspaceNavigator>(
             &database_, projectsPage, automationPage,
             [this](WorkspacePage target, QString *error) { return switchToPage(target, true, error); });
+        homePage_->bindQuickActions(clipboardShortcut_, ocrShortcut_, &clipboardPage->monitor());
+        connect(homePage_, &HomePage::exampleToolRequested, automationPage, &AutomationPage::importExample);
+        connect(homePage_, &HomePage::demoRecordRequested, this, [this, projectsPage] {
+            AppDatabase::WorkRecord record;
+            QString error;
+            if (!DemoRecord::importRecord(database_, &record, &error)
+                || !navigator_->openProject(record.projectId, AccessOrigin::UserOpen, &error)) {
+                homePage_->showNavigationError(error);
+                return;
+            }
+            projectsPage->openRecord(record.id);
+        });
         connect(homePage_, &HomePage::projectOpenRequested, this, [this](int projectId) {
             QString error;
             const bool opened = navigator_->openProject(projectId, AccessOrigin::UserOpen, &error);
@@ -816,7 +585,7 @@ bool MainWindow::switchToPage(WorkspacePage page, bool confirmLeave, QString *er
         connect(automationPage, &AutomationPage::homeRequested, this, [this] { showHome(); });
 
         QWidget::setTabOrder(sidebarToggleButton_, navigationButtons_.first());
-        updateWidget_->startAutomaticChecks();
+        settingsPage_->updates()->startAutomaticChecks();
     }
 
     const int index = workspacePageIndex(page);
@@ -836,7 +605,7 @@ bool MainWindow::switchToPage(WorkspacePage page, bool confirmLeave, QString *er
     }
     PageTransition::setCurrent(pageStack_, pageStack_->widget(index),
                                confirmLeave ? PageTransition::Direction::Module : PageTransition::Direction::Instant);
-    if (page == WorkspacePage::Settings) refreshAutoStartSettings();
+    if (page == WorkspacePage::Settings) settingsPage_->refreshAutoStartSettings();
     sidebar_->setActiveButton(navigationButtons_.at(index), confirmLeave);
     return true;
 }
@@ -924,26 +693,8 @@ void MainWindow::openUpdatesPage()
     settingsWorkspace_->back();
     QTimer::singleShot(0, this, [this] {
         if (pageStack_->currentWidget() != settingsWorkspace_ || !settingsWorkspace_->currentKey().isEmpty()) return;
-        updateWidget_->setFocus();
-        const int top = updateWidget_->mapTo(settingsScroll_->widget(), QPoint()).y();
-        settingsScroll_->verticalScrollBar()->setValue(top);
+        settingsPage_->focusUpdates();
     });
-}
-
-void MainWindow::refreshAutoStartSettings(const QString &error)
-{
-    if (!autoStartToggle_) return;
-    const auto state = autoStart_->state();
-    SettingsForm::setToggleValue(*autoStartToggle_, state.enabled);
-    autoStartToggle_->setEnabled(state.error.isEmpty());
-    systemStartupButton_->setVisible(state.disabledByWindows);
-    QStringList notices;
-    if (!error.isEmpty()) notices.append(error);
-    if (!state.error.isEmpty() && state.error != error) notices.append(state.error);
-    if (!state.message.isEmpty()) notices.append(state.message);
-    UiTheme::setRole(autoStartStatus_, error.isEmpty() && state.error.isEmpty() ? "warning" : "error");
-    autoStartStatus_->setText(notices.join(QLatin1Char('\n')));
-    autoStartStatus_->setVisible(!notices.isEmpty());
 }
 
 void MainWindow::setStartupInProgress(bool active)
@@ -1054,6 +805,22 @@ void MainWindow::quitApplication()
     qApp->quit();
 }
 
+void MainWindow::transferWorkspace(bool restore)
+{
+    for (auto *page : findChildren<AutomationPage *>()) {
+        if (page->hasRunningCommands()) {
+            QMessageBox::warning(this, QStringLiteral("工具正在运行"), QStringLiteral("请等待运行中的命令结束后再备份或恢复。"));
+            return;
+        }
+    }
+    auto job = BackupDialog::run(this, restore);
+    if (!job || !savePendingChanges()) return;
+    pendingRestore_ = std::move(job);
+    allowQuit_ = true;
+    if (trayIcon_) trayIcon_->hide();
+    qApp->quit();
+}
+
 void MainWindow::installUpdate()
 {
     for (auto *page : findChildren<AutomationPage *>()) {
@@ -1067,7 +834,7 @@ void MainWindow::installUpdate()
             QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
     if (!savePendingChanges()) return;
     QString error;
-    if (!updateWidget_->startInstaller(&error)) {
+    if (!settingsPage_->updates()->startInstaller(&error)) {
         QMessageBox::warning(this, QStringLiteral("无法安装更新"), error);
         return;
     }

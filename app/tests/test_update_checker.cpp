@@ -1,4 +1,6 @@
 #include "test_support.h"
+#include "version.h"
+#include <QDialog>
 #include "update/updatechecker.h"
 #include "update/updatewidget.h"
 #include <QAbstractButton>
@@ -91,6 +93,37 @@ protected:
 class UpdateCheckerTest : public QObject {
     Q_OBJECT
 private slots:
+    void offlineVersionHistory()
+    {
+        QTemporaryDir dir;
+        Network network;
+        UpdateChecker checker(dir.filePath("check.json"), &network);
+        UpdateWidget widget(nullptr, &checker);
+        widget.resize(680, 360);
+        widget.show();
+        auto *open = widget.findChild<QPushButton *>("versionHistoryButton");
+        QVERIFY(open && open->isVisible());
+        QVERIFY(!widget.findChild<QTextBrowser *>("versionHistory"));
+        open->click();
+        QPointer<QTextBrowser> history = widget.findChild<QTextBrowser *>("versionHistory");
+        QVERIFY(history && history->isVisible() && history->isReadOnly());
+        const auto text = history->toPlainText();
+        const int latest = text.indexOf(QStringLiteral("v" ORCHESTRATE_VERSION));
+        const int previous = text.indexOf("v1.1.0");
+        QVERIFY(latest > 0 && previous > latest && text.indexOf("v1.0.0") > previous);
+        QVERIFY(text.contains(QStringLiteral("从 v1.1.0 升级")));
+        QVERIFY(text.contains(QStringLiteral("完整备份与恢复")));
+        auto *dialog = qobject_cast<QDialog *>(history->window());
+        QVERIFY(dialog);
+        TestSupport::capture(*dialog, "version-history");
+        QCOMPARE(history->textCursor().position(), 0);
+        QCOMPARE(history->verticalScrollBar()->value(), 0);
+        dialog->close();
+        QTRY_VERIFY(history.isNull());
+        QCOMPARE(network.requests, 0);
+        QVERIFY(widget.findChild<QTextBrowser *>("releaseNotes")->isHidden());
+    }
+
     void startupAndDailyCadenceSurviveRestart()
     {
         QTemporaryDir dir; Network network;

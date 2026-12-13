@@ -20,7 +20,8 @@ class DesktopNotificationService final
 public:
     using Sink = std::function<NotificationDispatchStatus(const RunNotification &)>;
 
-    explicit DesktopNotificationService(QWidget *window = nullptr);
+    using Activation = std::function<void(const RunNotification &)>;
+    explicit DesktopNotificationService(QWidget *window = nullptr, Activation activate = {});
     explicit DesktopNotificationService(Sink sink);
     ~DesktopNotificationService();
 
@@ -33,4 +34,5 @@ private:
     QPointer<QWidget> window_;
     std::unique_ptr<Popup> popup_;
     Sink sink_;
+    Activation activate_;
 };

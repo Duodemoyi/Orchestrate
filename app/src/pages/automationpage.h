@@ -9,14 +9,13 @@
 #include "../data/appdatabase.h"
 #include "data/toolidentity.h"
 #include "automation/manifestparser.h"
-#include "automation/runcoordinator.h"
+#include "automation/automationservice.h"
 
 class QFrame;
 class QLabel;
 class QListWidget;
 class QListWidgetItem;
 class QPlainTextEdit;
-class QProcess;
 class QPushButton;
 class QStackedWidget;
 class QTimer;
@@ -31,13 +30,13 @@ class AutomationPage final : public QWidget
 public:
     explicit AutomationPage(AppDatabase *database, QWidget *parent = nullptr);
 
-    ~AutomationPage() override;
 
     // Re-read every registered tool state once when the application starts.
     // This is intentionally separate from showing/restoring the tray window.
     void refreshAllStates();
     bool hasRunningCommands() const;
     void reportNotificationUnavailable();
+    void importExample();
     bool showToolOverview(const ToolIdentity &identity, QString *errorMessage = nullptr);
     int currentToolId() const { return selectedToolId_; }
 
@@ -54,20 +53,11 @@ protected:
 private:
     friend class AutomationContractTest;
     friend class ConfigurableToolsTest;
+    static constexpr int kGroupItem = 1;
+    static constexpr int kToolItem = 2;
+    static constexpr int kHasStateFileRole = Qt::UserRole + 2;
+    inline static const QString kUngroupedNameKey = QStringLiteral("automation.ungrouped_name");
     using ParsedManifest = ManifestParser::Manifest;
-
-    // Output and outcome of the most recent command run of one tool.
-    struct RunRecord {
-        QString title;
-        QString status;
-        QString output;
-        bool running = false;
-        bool failed = false;
-        bool indeterminate = false;
-        bool outputTruncated = false;
-        qint64 outputOffset = 0;
-        bool outputEndedWithCr = false;
-    };
 
     void loadAll(int preferredToolId = 0);
     void handleTreeSelection();
@@ -102,29 +92,15 @@ private:
                        const QString &wslUser = QString(),
                        const QString &sshUser = QString()) const;
     bool applyManifestUpdate(int toolId, ParsedManifest manifest);
-    int builtinToolGroupId();
-    void syncBuiltinTools();
     void reloadManifest();
     void deleteTool();
-    void startAsyncWslStateRead(const AppDatabase::AutomationTool &tool, bool updateVisibleState);
-    void startAsyncSshStateRead(const AppDatabase::AutomationTool &tool, bool updateVisibleState);
-    void startStateReadProcess(const AppDatabase::AutomationTool &tool, bool updateVisibleState,
-                               QProcess *process, int timeoutMs = 30000);
-    void finishStateRead(const AppDatabase::AutomationTool &tool, bool updateVisibleState,
-                         bool success, const QJsonObject &state, const QString &error);
-    void applyStateResult(int toolId, bool success, const QJsonObject &state, const QString &error);
     void refreshState();
-    void refreshStateForTool(int toolId, bool updateVisibleState);
-    void updateCachedStateExpiry();
     void renderState(const QJsonObject &state);
     void renderStateMessage(const QString &badge, const QString &result, const QString &message);
     void clearStateItems();
 
     void runCommand(QListWidgetItem *item);
-    void handleRunConverged(const RunId &id, RunOutcomeKind outcome);
     void renderRunRecord();
-    void appendRunOutput(int toolId, const QString &text);
-    static constexpr qsizetype maxRunOutputChars = 256 * 1024;
     void showError(const QString &message);
 
     QSet<int> manifestReadsInFlight_;
@@ -159,18 +135,9 @@ private:
     qint64 displayedOutputStart_ = 0;
     qint64 displayedOutputEnd_ = 0;
 
-    QTimer *stateExpiryTimer_ = nullptr;
-
     AppDatabase *database_ = nullptr;
-    RunCoordinator *runCoordinator_ = nullptr;
+    AutomationService *service_ = nullptr;
     int selectedGroupId_ = 0;
     int selectedToolId_ = 0;
-    QHash<int, QJsonObject> stateCache_;
-    QHash<int, QString> stateErrors_;
-    QSet<int> stateReadsInFlight_;
-    QHash<int, RunRecord> runRecords_;
-    QHash<int, QPointer<QProcess>> runningProcesses_;
-    QHash<int, RunId> activeRuns_;
-    QHash<QString, RunKind> runKinds_;
     bool notificationUnavailableExplained_ = false;
 };

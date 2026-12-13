@@ -68,8 +68,8 @@ private slots:
         QVERIFY(QCoreApplication::applicationDirPath().endsWith("configurable-tools-test"));
         QDir data(QCoreApplication::applicationDirPath()+"/data");if(data.exists())QVERIFY(data.removeRecursively());
         QString error;QVERIFY2(database_.open(&error),qPrintable(error));
-        QFontDatabase::addApplicationFont(QStringLiteral("C:/Windows/Fonts/msyh.ttc"));
-        QFontDatabase::addApplicationFont(QStringLiteral("C:/Windows/Fonts/msyhbd.ttc"));
+        TestSupport::loadSystemFont("msyh.ttc");
+        TestSupport::loadSystemFont("msyhbd.ttc");
         UiTheme::install(*qApp);
     }
     void optionalStateAndStableCommandEditing(){
@@ -77,21 +77,21 @@ private slots:
         QVERIFY(database_.saveAutomationTool(t,{a,b},&t.id,&error));
         auto cleanupTool = qScopeGuard([this, id = t.id] { database_.deleteAutomationTool(id); });
         AutomationPage page(&database_);page.resize(1180,760);page.show();page.loadAll(t.id);
-        QVERIFY(page.stateSection_->isHidden());QVERIFY(!page.stateReadsInFlight_.contains(t.id));QVERIFY(!page.stateErrors_.contains(t.id));
+        QVERIFY(page.stateSection_->isHidden());QVERIFY(!page.service_->stateReadsInFlight_.contains(t.id));QVERIFY(!page.service_->stateErrors_.contains(t.id));
         auto commands=database_.toolCommands(t.id);const int first=commands[0].id,second=commands[1].id;
         commands[0].enabled=false;commands.move(0,1);QVERIFY(page.saveUserCommands(t.id,commands));
         auto saved=database_.toolCommands(t.id);QCOMPARE(saved[0].id,second);QCOMPARE(saved[1].id,first);QVERIFY(!saved[1].enabled);
         AppDatabase::AutomationTool stored;QVERIFY(page.findTool(t.id,&stored));QVERIFY(stored.customized);
-        page.loadToolDetails(t.id);page.runCommand(page.commandList_->item(1));QVERIFY(!page.runRecords_.contains(t.id));
+        page.loadToolDetails(t.id);page.runCommand(page.commandList_->item(1));QVERIFY(!page.service_->runRecords_.contains(t.id));
         page.runCommand(page.commandList_->item(0));
         auto *toolItem = page.tree_->currentItem();
         QCOMPARE(toolItem->text(1), QStringLiteral("运行中"));
         const auto runningIcon = toolItem->icon(0).cacheKey();
-        page.appendRunOutput(t.id, QStringLiteral("progress\n"));
+        page.service_->appendRunOutput(t.id, QStringLiteral("progress\n"));
         page.renderRunRecord();
         QCOMPARE(toolItem->icon(0).cacheKey(), runningIcon);
-        QTRY_VERIFY_WITH_TIMEOUT(!page.runRecords_.value(t.id).running, 5000);
-        QVERIFY(!page.runRecords_.value(t.id).failed);
+        QTRY_VERIFY_WITH_TIMEOUT(!page.service_->runRecords_.value(t.id).running, 5000);
+        QVERIFY(!page.service_->runRecords_.value(t.id).failed);
         {
             const auto restoreTheme = qScopeGuard([] { UiTheme::apply(*qApp, "mist", "standard"); });
             UiTheme::apply(*qApp, "paper", "standard");
@@ -385,7 +385,7 @@ private slots:
         oldPortable.registrationPath=oldDirectory+"/orchestrate-tool.json";oldPortable.workingDirectory=oldDirectory;oldPortable.statePath=oldDirectory+"/state.json";oldPortable.customized=true;
         oldCommands[0].executable=oldDirectory+"/bin/便携 工具.exe";oldCommands[0].arguments={oldDirectory+"/配置 文件.json","--literal","$(not-run)"};
         QString error;QVERIFY(database_.saveAutomationTool(oldPortable,oldCommands,nullptr,&error));
-        page.syncBuiltinTools();AppDatabase::AutomationTool savedTool;QVERIFY(page.findTool(t.id,&savedTool));auto saved=database_.toolCommands(t.id);
+        page.service_->syncBuiltinTools();AppDatabase::AutomationTool savedTool;QVERIFY(page.findTool(t.id,&savedTool));auto saved=database_.toolCommands(t.id);
         QCOMPARE(saved.size(),1);QCOMPARE(saved[0].name,QString("my command"));QVERIFY(!saved[0].enabled);QCOMPARE(saved[0].id,rowId);QCOMPARE(saved[0].stableKey,stableKey);
         QCOMPARE(savedTool.registrationPath,manifestPath);QCOMPARE(savedTool.workingDirectory,directory);QCOMPARE(savedTool.statePath,directory+"/state.json");
         QCOMPARE(saved[0].executable,directory+"/bin/便携 工具.exe");QCOMPARE(saved[0].arguments,(QStringList{directory+"/配置 文件.json","--literal","$(not-run)"}));

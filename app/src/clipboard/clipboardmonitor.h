@@ -18,6 +18,7 @@ public:
     // A successful clipboard write can still carry a history-save warning.
     bool copyText(const QString &text, QString *error, quint32 *writtenSequence, int *historyId = nullptr);
 signals:
+    void enabledChanged(bool enabled);
     void recorded();
     void captureError(const QString &message);
 private:

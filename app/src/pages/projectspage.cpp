@@ -790,7 +790,17 @@ void ProjectsPage::showRecordContextMenu(const QPoint &position)
     menu.exec(workList_->viewport()->mapToGlobal(position));
 }
 
-void ProjectsPage::recordDialog(bool creating)
+void ProjectsPage::openRecord(int recordId)
+{
+    for (QTreeWidgetItemIterator it(workList_); *it; ++it) {
+        if ((*it)->data(0, FolderRole).toBool() || (*it)->data(0, Qt::UserRole).toInt() != recordId) continue;
+        workList_->setCurrentItem(*it);
+        recordDialog(false, true);
+        return;
+    }
+}
+
+void ProjectsPage::recordDialog(bool creating, bool showBody)
 {
     auto record=currentWorkRecord();
     if(current_.id<=0 || (!creating && record.id<=0)) return;
@@ -806,6 +816,7 @@ void ProjectsPage::recordDialog(bool creating)
     const QString key=prefix+(creating ? QStringLiteral("new/%1").arg(folderId) : QString::number(record.id));
     if (workspace && workspace->activate(key,this)) return;
     auto *dialog=new CollaborationRecordDialog(database_, record, this);
+    if (showBody) dialog->showBody();
     connect(dialog,&CollaborationRecordDialog::savedRecord,this,[this,dialog,workspace,prefix,projectId,folderId](int id) {
         if (workspace) workspace->rekey(dialog->property("contentKey").toString(),prefix+QString::number(id));
         if (folderId > 0) {

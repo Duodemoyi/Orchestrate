@@ -1524,6 +1524,19 @@ A^\top A=
             const QRectF restoredRect = live->imageRectInViewport(0);
             QVERIFY(qAbs(restoredRect.width() - initialRect.width()) < 2.0);
             QCOMPARE(editor.toPlainText(), wideDoc);
+
+            for (const bool top : {false, true}) {
+                QVERIFY(live->selectImageAtSource(0));
+                const auto rect = live->imageRectInViewport(0);
+                const QPoint edge(qRound(rect.center().x()), qRound(top ? rect.top() : rect.bottom()));
+                const QPoint end = edge + QPoint(0, top ? -10 : 10);
+                QTest::mousePress(live->viewport(), Qt::LeftButton, Qt::NoModifier, edge);
+                QTest::mouseMove(live->viewport(), end);
+                QTest::mouseRelease(live->viewport(), Qt::LeftButton, Qt::NoModifier, end);
+                QVERIFY(live->imageRectInViewport(0).width() > initialRect.width());
+                QTest::keyClick(live, Qt::Key_Z, Qt::ControlModifier);
+                QCOMPARE(editor.toPlainText(), wideDoc);
+            }
         }
 
         // 6. Comprehensive image <-> text interaction regressions (selections, boundaries, Ctrl+Backspace/Delete,

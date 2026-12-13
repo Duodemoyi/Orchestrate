@@ -1,3 +1,4 @@
+#include "platform/systemprogram.h"
 #include "updatewidget.h"
 #include "updatechecker.h"
 #include "platform/instancelock.h"
@@ -6,6 +7,7 @@
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDesktopServices>
+#include <QDialog>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -22,6 +24,7 @@
 #include <QTemporaryDir>
 #include <QShowEvent>
 #include <QTextBrowser>
+#include <QTextCursor>
 #include <QTextDocument>
 #include <QTextOption>
 #include <QTimer>
@@ -35,7 +38,16 @@
 namespace {
 class ReleaseNotesBrowser final : public QTextBrowser {
 public:
-    using QTextBrowser::QTextBrowser;
+    explicit ReleaseNotesBrowser(QWidget *parent) : QTextBrowser(parent)
+    {
+        setOpenLinks(false);
+        setOpenExternalLinks(false);
+        setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+        connect(this, &QTextBrowser::anchorClicked, this, [](const QUrl &url) {
+            if (url.scheme() == QStringLiteral("https") || url.scheme() == QStringLiteral("http"))
+                QDesktopServices::openUrl(url);
+        });
+    }
 protected:
     // Release Markdown is remote content. Display text without fetching images
     // or reading files referenced by the release author.
@@ -44,8 +56,7 @@ protected:
 
 QString powershell()
 {
-    return QDir(qEnvironmentVariable("SystemRoot", QStringLiteral("C:/Windows")))
-        .filePath(QStringLiteral("System32/WindowsPowerShell/v1.0/powershell.exe"));
+    return systemProgram(QStringLiteral("WindowsPowerShell/v1.0/powershell.exe"));
 }
 
 QStringList scriptArguments(const QString &workspace, const QString &mode)
@@ -102,6 +113,34 @@ UpdateWidget::UpdateWidget(QWidget *parent, UpdateChecker *checker) : QWidget(pa
     auto *version = new QLabel(QStringLiteral("%1 v%2").arg(QGuiApplication::applicationDisplayName(), QCoreApplication::applicationVersion()), this);
     version->setObjectName(QStringLiteral("installedVersion"));
     heading->addWidget(version);
+    auto *history = new QPushButton(QStringLiteral("版本历史"), this);
+    history->setObjectName(QStringLiteral("versionHistoryButton"));
+    history->setToolTip(QStringLiteral("离线查看各版本变化和升级说明"));
+    UiTheme::setRole(history, "quiet");
+    heading->addWidget(history);
+    connect(history, &QPushButton::clicked, this, [this] {
+        auto *dialog = new QDialog(this);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        dialog->setWindowTitle(QStringLiteral("版本历史"));
+        dialog->resize(740, 560);
+        auto *body = new QVBoxLayout(dialog);
+        auto *browser = new ReleaseNotesBrowser(dialog);
+        browser->setObjectName(QStringLiteral("versionHistory"));
+        browser->setAccessibleName(dialog->windowTitle());
+        QFile file(QStringLiteral(":/docs/CHANGELOG.md"));
+        if (file.open(QIODevice::ReadOnly)) {
+            browser->document()->setMarkdown(QString::fromUtf8(file.readAll()),
+                QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectCommonMark) | QTextDocument::MarkdownNoHTML);
+        } else {
+            browser->setPlainText(QStringLiteral("无法读取版本历史。请查看程序目录中的 CHANGELOG.md。"));
+        }
+        browser->moveCursor(QTextCursor::Start);
+        body->addWidget(browser);
+        auto *close = new QPushButton(QStringLiteral("关闭"), dialog);
+        connect(close, &QPushButton::clicked, dialog, &QDialog::accept);
+        body->addWidget(close, 0, Qt::AlignRight);
+        dialog->open();
+    });
     layout->addLayout(heading);
     auto *options = new QGridLayout;
     SettingsForm::configure(*options);
@@ -126,16 +165,9 @@ UpdateWidget::UpdateWidget(QWidget *parent, UpdateChecker *checker) : QWidget(pa
     notes_ = new ReleaseNotesBrowser(this);
     notes_->setObjectName(QStringLiteral("releaseNotes"));
     notes_->setAccessibleName(QStringLiteral("更新说明"));
-    notes_->setOpenLinks(false);
-    notes_->setOpenExternalLinks(false);
-    notes_->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
     notes_->setMinimumHeight(180);
     notes_->setMaximumHeight(280);
     notes_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    connect(notes_, &QTextBrowser::anchorClicked, this, [](const QUrl &url) {
-        if (url.scheme() == QStringLiteral("https") || url.scheme() == QStringLiteral("http"))
-            QDesktopServices::openUrl(url);
-    });
     notes_->hide();
     layout->addWidget(notes_);
     progress_ = new QProgressBar(this);
