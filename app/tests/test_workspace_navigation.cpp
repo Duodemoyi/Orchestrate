@@ -676,7 +676,7 @@ private slots:
         };
         const QString id = "tidal-lighthouse";
         Network network;
-        network.responses[CatalogPath] = {TestSkinFixture::catalog({TestSkinFixture::catalogEntry(id, QStringLiteral("潮汐灯塔"))})};
+        network.responses[CatalogPath] = {read("../../catalog.json")};
         for (const auto &file : {"theme.json", "background.png", "background.gif"})
             network.responses[skinAssetPath(id, file)] = {read(file)};
         // Older packages can still contain a frame rate hint; playback must ignore it.
@@ -810,7 +810,9 @@ private slots:
         const auto imagePath = skinDir.filePath("sidebar.png");
         const auto imageAsset = skinAssetPath(id, "sidebar.png");
         Network network;
-        network.responses[CatalogPath] = {TestSkinFixture::catalog()};
+        auto preview = TestSkinFixture::catalogEntry();
+        preview["palette"] = QJsonArray{"#203040", "#eeddcc", "#222333"};
+        network.responses[CatalogPath] = {TestSkinFixture::catalog({preview})};
         network.responses[skinAssetPath(id, "theme.json")] = {TestSkinFixture::json(TestSkinFixture::manifest(true))};
         network.responses[imageAsset] = {{}, QNetworkReply::ConnectionRefusedError};
         {
@@ -831,6 +833,7 @@ private slots:
             auto *back = page->parentWidget()->findChild<QPushButton *>("contentBack");
             QVERIFY(list && back);
             QTRY_COMPARE(skinState(list, id), QStringLiteral("可下载"));
+            QVERIFY(!skinRow(list, id)->icon(0).isNull());
 
             QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, skinCellPoint(list, skinRow(list, id)));
             QTRY_VERIFY(skinState(list, id).contains(QStringLiteral("重试")));
@@ -858,6 +861,17 @@ private slots:
             QCOMPARE(UiTheme::paletteId(), id);
             QCOMPARE(palette->currentData().toString(), id);
             QCOMPARE(db.setting("appearance_palette"), id);
+            preview["version"] = "1.0.0";
+            auto upgraded = TestSkinFixture::manifest(true);
+            upgraded["version"] = "1.0.0";
+            network.responses[CatalogPath] = {TestSkinFixture::catalog({preview})};
+            network.responses[skinAssetPath(id, "theme.json")] = {TestSkinFixture::json(upgraded)};
+            page->findChild<QPushButton *>("skinCatalogRefresh")->click();
+            QTRY_COMPARE(installed->text(3), QStringLiteral("更新"));
+            QTest::keyClick(list, Qt::Key_U, Qt::ControlModifier);
+            QTRY_VERIFY(installed->text(3).isEmpty());
+            QCOMPARE(skinState(list, id), QStringLiteral("使用中"));
+            QCOMPARE(UiTheme::installedThemes().first().version, QStringLiteral("1.0.0"));
             const auto checkIcon = UiTheme::icon(QStringLiteral("check")).pixmap(24, 24);
             QVERIFY(!checkIcon.isNull());
             QCOMPARE(installed->icon(SkinStatusColumn).pixmap(24, 24).toImage(), checkIcon.toImage());
@@ -865,7 +879,7 @@ private slots:
                 QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, skinCellPoint(list, installed));
                 QTest::keyClick(list, Qt::Key_Return);
             }));
-            QCOMPARE(network.requests.size(), 5);
+            QCOMPARE(network.requests.size(), 8); // initial load, retry, then catalog + manifest + artwork
             back->click();
             QCOMPARE(qApp->palette().color(QPalette::Link), QColor(TestSkinFixture::Accent));
             auto *sidebar = window.findChild<QWidget *>("sidebar");

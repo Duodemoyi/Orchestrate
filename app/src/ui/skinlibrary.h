@@ -21,8 +21,9 @@ struct SkinBackground {
     double anchorX = 0.5;
     double tintLeft = 0.70;
     double tintRight = 0.46;
+    QString revision{};
     bool operator==(const SkinBackground &other) const {
-        return poster == other.poster && animation == other.animation && anchorX == other.anchorX
+        return revision == other.revision && poster == other.poster && animation == other.animation && anchorX == other.anchorX
             && tintLeft == other.tintLeft && tintRight == other.tintRight;
     }
 };
@@ -37,11 +38,15 @@ struct SkinTheme {
     QString appIconPath{};
     QString splashImagePath{};
     bool splashFade = false;
+    QString version{};
 };
 
 struct SkinCatalogEntry {
     QString id;
     QString name;
+    QString version{};
+    QStringList palette{};
+    bool newerThan(const QString &installedVersion) const;
 };
 
 class SkinLibrary final : public QObject
@@ -95,6 +100,7 @@ private:
     QByteArray response_;
     QString installId_;
     QString installName_;
+    QString installVersion_;
     QByteArray manifest_;
     QStringList pendingAssets_;
     QMap<QString, QByteArray> assets_;

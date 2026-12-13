@@ -1,4 +1,5 @@
 #include "clipboardrepository.h"
+#include "clipboardimages.h"
 #include "repositoryhelpers.h"
 #include <QSqlDatabase>
 #include <QSet>
@@ -115,13 +116,15 @@ AppDatabase::ClipboardItem ClipboardRepository::clipboardItem(int id, QString *e
 {
     ClipboardItem item;
     QSqlQuery query(QSqlDatabase::database(connectionName_));
-    query.prepare(QStringLiteral("SELECT id,tab_id,COALESCE(folder_id,0),title,text,kind,payload,fingerprint,automatic,created_at FROM clipboard_items WHERE id=?"));
+    query.prepare(QStringLiteral("SELECT id,tab_id,COALESCE(folder_id,0),title,text,kind,payload,fingerprint,automatic,created_at,image_hash,image_bytes FROM clipboard_items WHERE id=?"));
     query.addBindValue(id);
     if (!query.exec()) { setError(errorMessage, query); return item; }
     if (!query.next()) { fail(errorMessage, QStringLiteral("条目已不存在，请刷新列表。")); return item; }
     item.id=query.value(0).toInt(); item.tabId=query.value(1).toInt(); item.folderId=query.value(2).toInt();
     item.title=query.value(3).toString(); item.text=query.value(4).toString(); item.kind=query.value(5).toString();
     item.payload=query.value(6).toByteArray(); item.fingerprint=query.value(7).toByteArray(); item.automatic=query.value(8).toBool();
+    if (!ClipboardImages::expand(QSqlDatabase::database(connectionName_), query.value(10).toString(),
+                                 query.value(11).toLongLong(), item.payload, errorMessage)) return {};
     item.createdAt=QDateTime::fromString(query.value(9).toString(), Qt::ISODateWithMs);
     return item;
 }
@@ -173,19 +176,25 @@ bool ClipboardRepository::saveClipboardItem(ClipboardItem *item, QString *errorM
     if (!item || !validClipboardItem(*item))
         return fail(errorMessage, QStringLiteral("条目内容无效或超过容量限制。"));
     QSqlQuery query(QSqlDatabase::database(connectionName_));
+    QMutexLocker lock(&ClipboardImages::publicationLock());
+    ClipboardImages::Stored stored;
+    if (!ClipboardImages::store(QSqlDatabase::database(connectionName_), item->payload, stored, errorMessage)) return false;
     const bool creating=item->id==0;
     const QVariant folderId = item->folderId > 0 ? QVariant(item->folderId) : QVariant();
     if (creating) {
         const QString position = insertAt == InsertAt::Front ? QStringLiteral("MIN(position)-1") : QStringLiteral("MAX(position)+1");
         query.prepare(QStringLiteral(
-            "INSERT INTO clipboard_items(tab_id,folder_id,title,text,kind,payload,fingerprint,automatic,position,created_at,updated_at) "
-            "VALUES(?,?,?,?,?,?,?,?,(SELECT COALESCE(%1,0) FROM clipboard_items WHERE tab_id=? AND folder_id IS ?),?,?)").arg(position));
+            "INSERT INTO clipboard_items(tab_id,folder_id,title,text,kind,payload,image_hash,image_bytes,fingerprint,automatic,position,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,(SELECT COALESCE(%1,0) FROM clipboard_items WHERE tab_id=? AND folder_id IS ?),?,?)").arg(position));
         query.addBindValue(item->tabId); query.addBindValue(folderId);
     } else {
-        query.prepare(QStringLiteral("UPDATE clipboard_items SET title=?,text=?,kind=?,payload=?,fingerprint=?,automatic=0,updated_at=? WHERE id=?"));
+        query.prepare(QStringLiteral("UPDATE clipboard_items SET title=?,text=?,kind=?,payload=?,image_hash=?,image_bytes=?,fingerprint=?,automatic=0,updated_at=? WHERE id=?"));
     }
     query.addBindValue(text(item->title)); query.addBindValue(text(item->text)); query.addBindValue(item->kind);
-    query.addBindValue(item->payload); query.addBindValue(item->fingerprint);
+    query.addBindValue(stored.payload);
+    query.addBindValue(stored.hash);
+    query.addBindValue(stored.size);
+    query.addBindValue(item->fingerprint);
     const auto timestamp=nowIso();
     if (creating) {
         query.addBindValue(item->automatic ? 1 : 0); query.addBindValue(item->tabId);
@@ -226,9 +235,13 @@ bool ClipboardRepository::mergeTopTextCapture(ClipboardItem *item, const QList<i
     if (previousKind!="text" && (previousKind!="html" || item->kind!="html")) return true;
     QSqlQuery update(QSqlDatabase::database(connectionName_));
     update.prepare(QStringLiteral(
-        "UPDATE clipboard_items SET kind=?,payload=?,fingerprint=?,updated_at=? WHERE id=?"));
+        "UPDATE clipboard_items SET kind=?,payload=?,image_hash=?,image_bytes=?,fingerprint=?,updated_at=? WHERE id=?"));
     update.addBindValue(item->kind);
-    update.addBindValue(item->payload);
+    ClipboardImages::Stored stored;
+    if (!ClipboardImages::store(QSqlDatabase::database(connectionName_), item->payload, stored, errorMessage)) return false;
+    update.addBindValue(stored.payload);
+    update.addBindValue(stored.hash);
+    update.addBindValue(stored.size);
     update.addBindValue(item->fingerprint);
     update.addBindValue(nowIso());
     update.addBindValue(id);
@@ -254,6 +267,7 @@ bool ClipboardRepository::promoteClipboardHistoryItem(int id, QString *errorMess
 bool ClipboardRepository::captureClipboardItem(ClipboardItem *item, int historyLimit, QString *errorMessage, const QList<int> &editingItemIds)
 {
     if (!item || item->id!=0 || !validClipboardItem(*item)) return fail(errorMessage, QStringLiteral("无法记录此剪贴板内容。"));
+    QMutexLocker lock(&ClipboardImages::publicationLock());
     auto database=QSqlDatabase::database(connectionName_);
     if (!database.transaction()) return fail(errorMessage, database.lastError().text());
     QSqlQuery match(database);
@@ -277,6 +291,8 @@ bool ClipboardRepository::captureClipboardItem(ClipboardItem *item, int historyL
     }
     if (!saved.id) {
         if (!saveClipboardItem(&saved,errorMessage,InsertAt::Front)) { database.rollback(); return false; }
+    }
+    if (saved.automatic) {
         QSqlQuery trim(database);
         // If every older row is being edited, defer the excess until a later capture.
         auto protectedIds=editingItemIds; protectedIds.append(saved.id);
@@ -288,6 +304,14 @@ bool ClipboardRepository::captureClipboardItem(ClipboardItem *item, int historyL
             "WHERE tab_id=1 AND folder_id IS NULL AND automatic=1))").arg(placeholders));
         for (int id:protectedIds) trim.addBindValue(id);
         trim.addBindValue(qBound(100,historyLimit,10000));
+        if (!trim.exec()) { setError(errorMessage,trim); database.rollback(); return false; }
+        // Budget only the automatically captured stream. Never trim curated items or live editors.
+        trim.prepare(QStringLiteral(
+            "DELETE FROM clipboard_items WHERE id IN (SELECT id FROM ("
+            "SELECT id,SUM(length(payload)+image_bytes) OVER(ORDER BY position,id DESC) AS bytes "
+            "FROM clipboard_items WHERE tab_id=1 AND folder_id IS NULL AND automatic=1)"
+            " WHERE bytes>1073741824 AND id NOT IN (%1))").arg(placeholders));
+        for (int id : protectedIds) trim.addBindValue(id);
         if (!trim.exec()) { setError(errorMessage,trim); database.rollback(); return false; }
     }
     if (!database.commit()) { const auto e=database.lastError().text(); database.rollback(); return fail(errorMessage,e); }

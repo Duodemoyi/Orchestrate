@@ -290,9 +290,9 @@ void NavigationSidebar::setActiveButton(QPushButton *button, bool animated)
 
 void NavigationSidebar::setArtworkPath(const QString &path)
 {
-    if (path == artworkPath_) return;
+    if (path.isEmpty() && artworkPath_.isEmpty()) return;
     artworkPath_ = path;
-    artwork_ = path.isEmpty() ? QPixmap() : QPixmap(path);
+    artwork_ = path.isEmpty() ? QPixmap() : QPixmap::fromImage(QImage(path));
     update();
 }
 

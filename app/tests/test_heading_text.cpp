@@ -3176,6 +3176,12 @@ A^\top A=
         {
             MainWindow restarted;
             QVERIFY(restarted.ready());
+            // Construction must not scan the database or remove files before first show.
+            QVERIFY(QFileInfo::exists(QDir(imageDir).filePath(summaryImgId)));
+            QVERIFY(QFileInfo::exists(QDir(imageDir).filePath(bodyImgId)));
+            restarted.show();
+            QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(QDir(imageDir).filePath(summaryImgId)), 5000);
+            QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(QDir(imageDir).filePath(bodyImgId)), 5000);
         }
         QVERIFY(!QFileInfo::exists(QDir(imageDir).filePath(summaryImgId)));
         QVERIFY(!QFileInfo::exists(QDir(imageDir).filePath(bodyImgId)));

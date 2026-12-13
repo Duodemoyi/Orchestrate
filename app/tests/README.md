@@ -26,7 +26,7 @@
 | 剪贴板 | `clipboard` | 去重和编辑保护、批量回滚、宽窄布局、超长单行、快捷浮窗及 OCR |
 | 主页与开场 | `home_page`、`startup_splash`、`startup_visibility` | 空状态可选导入与取消、剪贴板监听默认关闭、演示记录写入失败回退、最近访问、输入法预编辑、跳过与重播、旧更新器启动、主窗口位置与句柄保持、可见主页才确认启动 |
 | 外观与系统 | `skin_library`、`theme_rendering`、`page_transition_native`、`autostart`、`global_shortcut` | 损坏素材、离线回退、浅深色实际绘制、原生动效、启动项和快捷键冲突 |
-| 版本及验包脚本 | `release_info`、`update_checker`、`verify_package` | 离线版本历史、版本资产、下载地址、哈希和清单错误、启动确认。实际 ZIP 另按[打包与验收](../README.md#打包与验收)检查 |
+| 版本及验包脚本 | `release_info`、`update_checker`、`verify_package`、`release_contract` | 离线版本历史、版本资产、下载地址、哈希和清单错误、启动确认。实际 ZIP 另按[打包与验收](../README.md#打包与验收)检查 |
 | 更新器 | `update_backup`、`portable_update`、`update_tasks`、`update_startup` | 备份、目录替换、任务恢复、进程交接和失败回滚 |
 | 定时关机 | `shutdown_process_identity`、`shutdown_result_codes`、`shutdown_task_settings`、`shutdown_disable` | 路径与进程归属、停用状态保持及返回码，使用模拟任务 |
 
@@ -61,6 +61,8 @@
 
 - **桌面交互**　按改动检查默认及最小窗口、长中文、多屏 DPI、输入法选词、托盘与任务弹窗、修饰键释放后的回贴目标。系统动效关闭时 `page_transition_native` 部分用例会跳过。
 - **真实环境**　设置 `ORCHESTRATE_TEST_WSL` 为已安装的发行版名，核对 `automation_contract` 与 `configurable_tools`。安装 Windows 中文 OCR 后用 `ORCHESTRATE_TEST_WINDOWS_OCR=1` 检查合成框选识别。实际 SSH 认证按需单独检查。
+- **图片与识字**　`clipboard` 覆盖 schema 11 内联图片迁移、共享引用、损坏文件、完整备份恢复与回退，以及原生组件输入边界和合成文字。识字测试需要 Windows 语言组件。检查 `heading_text` 在窗口显示前保留孤图、显示后完成回收。
+- **发布**　`python app/tests/test_release.py` 使用模拟服务验证标签冲突、重复发布、断点续传、摘要错误与下载校验，不读凭据或写远端。`./app/native-check.ps1` 在独立 Windows 桌面串行执行前述原生检查。
 - **联网**　可设置 `ORCHESTRATE_TEST_LIVE_SKINS=1` 运行 `ThemeRenderingTest atomGitThemes`。发布后用 `ReleaseInfoTest --live-check --expect-tag <标签>` 验证正式版接口。
 - **托盘开销**　在同一隔离环境对比预热后、打开多页、收起及显式关闭页面后的 CPU、私有内存、句柄和子进程。关注持续增长、隐藏后空转和进程残留，短时采样不能代替长期运行。
-- **升级与回退**　分别用新装和 schema 10 副本演练。检查迁移至 11、重启读回、快照、图片、工具状态和偏好。模拟新版启动失败和计划任务恢复失败，确认保留恢复材料。手动回退用配套程序和数据整套恢复。
+- **升级与回退**　分别用新装和 schema 10、11 副本演练。检查迁移至 12、重启读回、快照、图片、工具状态和偏好。模拟新版启动失败和计划任务恢复失败，确认保留恢复材料。手动回退用配套程序和数据整套恢复。

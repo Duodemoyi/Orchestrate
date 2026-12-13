@@ -60,6 +60,7 @@ function Resolve-BuildProgram([string]$Key, [string]$Name) {
     if (!$program) { throw "Cannot find $Name. Configure app/build-qt or pass the toolchain paths to package.ps1." }
     return $program.Source
 }
+Run (Resolve-BuildProgram 'Python3_EXECUTABLE' 'python.exe') @('-I', (Join-Path $PSScriptRoot 'release.py'), 'check', $ReleaseTag)
 if (!$QtRoot) { $QtRoot = $env:QTDIR }
 if (!$QtRoot -and $cache['Qt6_DIR']) { $QtRoot = [IO.Path]::GetFullPath((Join-Path $cache['Qt6_DIR'] '../../..')) }
 if (!$QtRoot) { $QtRoot = Split-Path (Split-Path (Resolve-BuildProgram 'QT_QTPATHS_EXECUTABLE' 'qtpaths.exe')) }
@@ -146,7 +147,7 @@ try {
         compiler = 'MinGW GCC'; built_at_utc = [DateTime]::UtcNow.ToString('o') }
     Write-Utf8 (Join-Path $packageRoot 'build-info.json') (($info | ConvertTo-Json) + "`n")
 
-    foreach ($required in @('Orchestrate.exe', 'OrchestrateMath.exe', 'LICENSE', 'CHANGELOG.md',
+    foreach ($required in @('Orchestrate.exe', 'OrchestrateMath.exe', 'OrchestrateOcr.exe', 'LICENSE', 'CHANGELOG.md',
             'licenses/microtex/LICENSE', 'licenses/microtex/fonts/OFL.txt', 'licenses/tinyxml2/LICENSE.txt',
             'Qt6Core.dll', 'Qt6Gui.dll', 'Qt6Widgets.dll', 'Qt6Sql.dll', 'Qt6Network.dll',
             'libgcc_s_seh-1.dll', 'libstdc++-6.dll', 'libwinpthread-1.dll', 'platforms/qwindows.dll',

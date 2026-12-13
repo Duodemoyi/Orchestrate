@@ -46,6 +46,8 @@ public:
     bool exportImage(const QString &id, const QString &destinationPath, QString *error = nullptr) const;
 
     static QSet<QString> extractIds(const QString &markdown);
+    static quint64 editorGeneration();
+    static bool removeIfUnopened(const QString &directory, const QString &id, quint64 generation);
     static int pruneUnreferenced(const QString &directory, const QSet<QString> &referencedIds);
 
 private:

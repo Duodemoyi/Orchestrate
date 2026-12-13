@@ -93,7 +93,7 @@ int main(int argc, char **argv)
             require(error.isEmpty() && note.text.isEmpty() && note.icon == NoteIcon::Plan,
                     QStringLiteral("Fresh personal note must be empty with Plan icon"));
         }
-        require(scalar(path, QStringLiteral("PRAGMA user_version")) == 11, QStringLiteral("Schema version was not recorded"));
+        require(scalar(path, QStringLiteral("PRAGMA user_version")) == AppDatabase::CurrentSchemaVersion, QStringLiteral("Schema version was not recorded"));
         require(scalar(path, QStringLiteral("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('diary_entries','reminders')")) == 0,
                 QStringLiteral("Legacy calendar tables were not dropped during migration"));
         const QDir backups(data + QStringLiteral("/backups"));
@@ -136,7 +136,7 @@ int main(int argc, char **argv)
                 && records.first().content == QStringLiteral("Keep prompt"), QStringLiteral("v3 record was changed"));
             require(database.recordFolders(1).isEmpty(), QStringLiteral("Migration invented folders"));
         }
-        require(scalar(path, QStringLiteral("PRAGMA user_version")) == 11, QStringLiteral("v3 was not upgraded"));
+        require(scalar(path, QStringLiteral("PRAGMA user_version")) == AppDatabase::CurrentSchemaVersion, QStringLiteral("v3 was not upgraded"));
         const auto v3Backups = backups.entryList({QStringLiteral("schema-3-*.sqlite3")}, QDir::Files);
         require(v3Backups.size() == 1 && scalar(backups.filePath(v3Backups.first()), QStringLiteral("PRAGMA user_version")) == 3,
                 QStringLiteral("v3 backup missing"));
@@ -174,7 +174,7 @@ int main(int argc, char **argv)
             require(database.deleteWorkRecord(created.id, &error), error);
             require(!database.saveWorkRecord(&created, &error), QStringLiteral("Deleted record silently recreated"));
         }
-        require(scalar(path, QStringLiteral("PRAGMA user_version")) == 11, QStringLiteral("v4 was not upgraded"));
+        require(scalar(path, QStringLiteral("PRAGMA user_version")) == AppDatabase::CurrentSchemaVersion, QStringLiteral("v4 was not upgraded"));
         const auto v4Backups = backups.entryList({QStringLiteral("schema-4-*.sqlite3")}, QDir::Files);
         require(v4Backups.size() == 1 && scalar(backups.filePath(v4Backups.first()), QStringLiteral("PRAGMA user_version")) == 4,
             QStringLiteral("v4 migration has no original backup"));
@@ -205,7 +205,7 @@ int main(int argc, char **argv)
             require(!database.setRecordFolderStarred(-1, true, &error) && !error.isEmpty(),
                 QStringLiteral("Missing folder accepted a star"));
         }
-        require(scalar(path, QStringLiteral("PRAGMA user_version")) == 11, QStringLiteral("v5 was not upgraded"));
+        require(scalar(path, QStringLiteral("PRAGMA user_version")) == AppDatabase::CurrentSchemaVersion, QStringLiteral("v5 was not upgraded"));
         const auto v5Backups = backups.entryList({QStringLiteral("schema-5-*.sqlite3")}, QDir::Files);
         require(v5Backups.size() == 1, QStringLiteral("v5 migration requires an original backup"));
         const QString v5Backup = backups.filePath(v5Backups.first());
@@ -242,7 +242,7 @@ int main(int argc, char **argv)
                 && tools.first().refreshEnabled && tools.first().wslDistribution.isEmpty()
                 && tools.first().wslUser.isEmpty(), QStringLiteral("v1 tool/settings were not preserved"));
         }
-        require(scalar(path, QStringLiteral("PRAGMA user_version")) == 11, QStringLiteral("v1 was not upgraded"));
+        require(scalar(path, QStringLiteral("PRAGMA user_version")) == AppDatabase::CurrentSchemaVersion, QStringLiteral("v1 was not upgraded"));
         const auto v1Backups = backups.entryList({QStringLiteral("schema-1-*.sqlite3")}, QDir::Files);
         require(v1Backups.size() == 1 && scalar(backups.filePath(v1Backups.first()), QStringLiteral("PRAGMA user_version")) == 1,
                 QStringLiteral("v1 upgrade requires a recoverable v1 backup"));
@@ -258,7 +258,7 @@ int main(int argc, char **argv)
             require(database.open(&error), error);
             require(database.automationTools().first().sshUser.isEmpty(), QStringLiteral("Legacy SSH user must remain unset"));
         }
-        require(scalar(path, QStringLiteral("PRAGMA user_version")) == 11, QStringLiteral("v2 was not upgraded"));
+        require(scalar(path, QStringLiteral("PRAGMA user_version")) == AppDatabase::CurrentSchemaVersion, QStringLiteral("v2 was not upgraded"));
         require(backups.entryList({QStringLiteral("schema-2-*.sqlite3")}, QDir::Files).size() == 1, QStringLiteral("v2 backup missing"));
         output << "PASS v2 SSH username migration" << Qt::endl;
 
@@ -276,7 +276,7 @@ int main(int argc, char **argv)
             require(database.setting(QStringLiteral("text_zoom.diary.v2")).isEmpty()
                 && database.setting(QStringLiteral("text_zoom.reminder.v2")).isEmpty(), QStringLiteral("v9 calendar settings remained"));
         }
-        require(scalar(path, QStringLiteral("PRAGMA user_version")) == 11, QStringLiteral("v9 was not upgraded to v10"));
+        require(scalar(path, QStringLiteral("PRAGMA user_version")) == AppDatabase::CurrentSchemaVersion, QStringLiteral("v9 was not upgraded to v10"));
         require(scalar(path, QStringLiteral("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('diary_entries','reminders')")) == 0,
                 QStringLiteral("v9 calendar tables remained after v10 migration"));
         const auto v9Backups = backups.entryList({QStringLiteral("schema-9-*.sqlite3")}, QDir::Files);
@@ -339,7 +339,7 @@ int main(int argc, char **argv)
             require(textScalar(path, QStringLiteral("PRAGMA quick_check")) == QStringLiteral("ok"),
                     QStringLiteral("Migrated database failed quick_check"));
         }
-        require(scalar(path, QStringLiteral("PRAGMA user_version")) == 11, QStringLiteral("Schema 10 was not upgraded"));
+        require(scalar(path, QStringLiteral("PRAGMA user_version")) == AppDatabase::CurrentSchemaVersion, QStringLiteral("Schema 10 was not upgraded"));
         const auto migratedSnapshots = backups.entryList({QStringLiteral("schema-10-*.sqlite3")}, QDir::Files);
         require(migratedSnapshots.size() == schema10Snapshots + 1, QStringLiteral("Schema 10 snapshot missing"));
         const QString schema10Backup = backups.filePath(migratedSnapshots.last());
@@ -396,14 +396,14 @@ int main(int argc, char **argv)
         }
         output << "PASS schema 11 migration failure rollback and retry" << Qt::endl;
 
-        sql(path, {QStringLiteral("PRAGMA user_version = 12")});
+        sql(path, {QStringLiteral("PRAGMA user_version = 13")});
         {
             AppDatabase database;
             error.clear();
             require(!database.open(&error) && !error.isEmpty(), QStringLiteral("Future schema must be rejected"));
         }
-        require(scalar(path, QStringLiteral("PRAGMA user_version")) == 12, QStringLiteral("Future schema was modified"));
-        output << "PASS future schema 12 rejection" << Qt::endl;
+        require(scalar(path, QStringLiteral("PRAGMA user_version")) == 13, QStringLiteral("Future schema was modified"));
+        output << "PASS future schema 13 rejection" << Qt::endl;
 
         require(QFile::remove(path), QStringLiteral("Cannot reset database"));
         sql(path, {QStringLiteral("CREATE TABLE project_work_records (id INTEGER PRIMARY KEY)"), QStringLiteral("PRAGMA user_version = 0")});

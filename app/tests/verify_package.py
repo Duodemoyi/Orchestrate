@@ -228,6 +228,9 @@ def verify_database(database_path, schema):
         if schema >= 10:
             tables = {row[0] for row in database.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             assert "diary_entries" not in tables and "reminders" not in tables
+        if schema >= 12:
+            image_columns = {row[1] for row in database.execute("PRAGMA table_info(clipboard_items)")}
+            assert {"image_hash", "image_bytes"} <= image_columns, "Missing clipboard image storage fields"
         schema11 = None
         if schema >= 11:
             command_columns = {row[1]: row for row in database.execute("PRAGMA table_info(tool_commands)")}
@@ -309,12 +312,18 @@ def verify(version, schema, archive_path, source_commit, fixture_root):
         history = (package / "CHANGELOG.md").read_text(encoding="utf-8")
         first = next((line for line in history.splitlines() if line.startswith("## ")), "")
         assert re.match(r"^## \[?v" + re.escape(version) + r"(?:\]|\s|$)", first), first
+    if tuple(map(int, version.split("."))) >= (1, 2, 2):
+        assert (package / "OrchestrateOcr.exe").is_file()
     executable_metadata = verify_executable_metadata(package / "Orchestrate.exe", version)
 
     environment = dict(os.environ)
     environment["PATH"] = str(Path(os.environ["WINDIR"]) / "System32")
     for key in ("QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH", "QT_QPA_PLATFORM", "QML2_IMPORT_PATH"):
         environment.pop(key, None)
+    if tuple(map(int, version.split("."))) >= (1, 2, 2):
+        ocr = subprocess.run([str(package / "OrchestrateOcr.exe")], input=b"\0"*8, capture_output=True,
+                             timeout=7, cwd=fixture, env=environment, creationflags=subprocess.CREATE_NO_WINDOW)
+        assert ocr.returncode == 3 and not ocr.stdout, "OCR worker did not reject invalid input"
     codes = [
         r"o_t=\operatorname{softmax}\left(\frac{q_tK_{1:t}^{\mathsf T}}{\sqrt{d_k}}\right)V_{1:t}",
         r"\underbrace{x}_{\text{中文注释}}", r"A^\top A", r"\unsupported{x}",

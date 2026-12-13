@@ -7,12 +7,15 @@
 #include <QFileInfo>
 #include <QImageReader>
 #include <QMimeData>
+#include <QMutex>
 #include <QPixmap>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QUrl>
 
 namespace {
+QMutex editorLock;
+quint64 generation = 0;
 bool fail(QString *error, const QString &message)
 {
     if (error) *error = message;
@@ -114,6 +117,24 @@ bool readValidatedImageFile(const QString &filePath, QByteArray *outBytes, QStri
 RecordImageStore::RecordImageStore(const QString &directory, QObject *parent)
     : QObject(parent), directory_(directory)
 {
+    QMutexLocker lock(&editorLock);
+    ++generation;
+}
+
+quint64 RecordImageStore::editorGeneration()
+{
+    QMutexLocker lock(&editorLock);
+    return generation;
+}
+
+bool RecordImageStore::removeIfUnopened(const QString &directory, const QString &id, quint64 expected)
+{
+    // An editor can retain an image via a draft or undo even after the SQL row changes.
+    QMutexLocker lock(&editorLock);
+    if (generation != expected || !isValidId(id) || hasLink(QFileInfo(directory))) return false;
+    const QFileInfo file(QDir(directory).filePath(id));
+    if (file.isFile() && !hasLink(file)) QFile::remove(file.filePath());
+    return true;
 }
 
 void RecordImageStore::setDirectory(const QString &directory)

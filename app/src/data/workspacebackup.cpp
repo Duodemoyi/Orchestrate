@@ -1,5 +1,6 @@
 #include "workspacebackup.h"
 #include "appdatabase.h"
+#include "clipboardimages.h"
 
 #include <QCryptographicHash>
 #include <QDeadlineTimer>
@@ -95,7 +96,7 @@ QString roots(const QDir &root, QStringList &result)
     return {};
 }
 
-QString inspectDatabase(const QString &path, const QString &snapshot = {})
+QString inspectDatabase(const QString &path, const QString &root, const std::atomic_bool &cancelled, const QString &snapshot = {})
 {
     const QString name = QUuid::createUuid().toString();
     const auto inspect = [&]() -> QString {
@@ -105,8 +106,9 @@ QString inspectDatabase(const QString &path, const QString &snapshot = {})
         if (!db.open()) return db.lastError().text();
         QSqlQuery query(db);
         if (!query.exec("PRAGMA user_version") || !query.next()
-            || query.value(0).toInt() != AppDatabase::CurrentSchemaVersion)
+            || (query.value(0).toInt() != AppDatabase::CurrentSchemaVersion && query.value(0).toInt() != 11))
             return QStringLiteral("数据库版本不匹配，请使用与备份配套的程序。");
+        const int schema = query.value(0).toInt();
         query.finish();
         if (!snapshot.isEmpty()) {
             query.prepare("VACUUM INTO ?");
@@ -114,6 +116,8 @@ QString inspectDatabase(const QString &path, const QString &snapshot = {})
             if (!query.exec()) return query.lastError().text();
             return {};
         }
+        if (schema >= 12 && !ClipboardImages::verify(db, root, cancelled))
+            return cancelled ? Cancelled : QStringLiteral("剪贴板图片缺失或校验失败。");
         const auto tables = db.tables(QSql::Tables);
         for (auto table : {"projects", "project_work_records", "project_record_folders", "app_settings",
                            "automation_tools", "tool_groups", "tool_commands", "command_notification_preferences",
@@ -230,8 +234,8 @@ QString WorkspaceBackup::create(const QString &destination)
     const auto snapshot = temp.filePath("snapshot.sqlite3");
     const QFileInfo db(root_.filePath(Database));
     if (!db.isFile() || linked(db) || db.size() > MaxBytes) return Invalid;
-    if (auto error = inspectDatabase(db.absoluteFilePath(), snapshot); !error.isEmpty()) return error;
-    if (auto error = inspectDatabase(snapshot); !error.isEmpty()) return error;
+    if (auto error = inspectDatabase(db.absoluteFilePath(), db.absolutePath(), cancelled_, snapshot); !error.isEmpty()) return error;
+    if (auto error = inspectDatabase(snapshot, db.absolutePath(), cancelled_); !error.isEmpty()) return error;
 
     QSaveFile output(destination);
     if (!output.open(QIODevice::WriteOnly)) return output.errorString();
@@ -314,7 +318,7 @@ QString WorkspaceBackup::unpack(const QString &archive)
     if (auto error = stream.finish(); !error.isEmpty()) return error;
     if (cancelled_) return Cancelled;
     if (!QFileInfo(staging_->filePath(Database)).isFile()) return Invalid;
-    if (auto error = inspectDatabase(staging_->filePath(Database)); !error.isEmpty()) return error;
+    if (auto error = inspectDatabase(staging_->filePath(Database), staging_->filePath("data"), cancelled_); !error.isEmpty()) return error;
     return cancelled_ ? Cancelled : QString();
 }
 

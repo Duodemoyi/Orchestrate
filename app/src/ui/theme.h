@@ -66,6 +66,7 @@ QIcon navigationIcon(const QString &name);
 const SkinCatalogEntry &defaultPalette();
 const QList<SkinCatalogEntry> &builtInPalettes();
 QIcon paletteSwatch(const QString &id);
+QIcon previewSwatch(const QStringList &colors);
 QWidget *createAppearancePreview(QWidget *parent);
 void styleAppearanceChoice(QComboBox *choice);
 void setRole(QWidget *widget, const char *role);

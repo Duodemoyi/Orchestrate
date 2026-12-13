@@ -1,4 +1,15 @@
 {
   "schemaVersion": 1,
-  "themes": [{ "id": "tidal-lighthouse", "name": "潮汐灯塔" }]
+  "themes": [
+    {
+      "id": "tidal-lighthouse",
+      "name": "潮汐灯塔",
+      "version": "1.0.0",
+      "palette": [
+        "#dae9de",
+        "#155357",
+        "#e5eee8"
+      ]
+    }
+  ]
 }

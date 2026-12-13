@@ -34,6 +34,7 @@ private:
     void updateActions();
     void updateRowActions(QTreeWidgetItem *item);
     void activateOrDownload(QTreeWidgetItem *item);
+    void updateTheme(QTreeWidgetItem *item);
     void remove(QTreeWidgetItem *item);
     void showItemMenu(QTreeWidgetItem *item, const QPoint &globalPosition);
     void showStatus(const QString &message, const QString &error = {}, bool clearOnReturn = false);
@@ -52,5 +53,6 @@ private:
     bool catalogFailed_ = false;
     bool clearStatusOnReturn_ = false;
     QString downloadingId_;
+    bool updating_ = false;
     QHash<QString, QString> downloadErrors_;
 };

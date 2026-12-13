@@ -16,6 +16,7 @@ class QuickClipboard;
 class ScreenOcr;
 class GlobalShortcut;
 class HomePage;
+class ImageMaintenance;
 class NavigationSidebar;
 class QCloseEvent;
 class QFrame;
@@ -83,7 +84,10 @@ private:
     void openUpdatesPage();
     void setStartupInProgress(bool active);
 
+    void scheduleMaintenance();
+    bool maintenanceScheduled_ = false;
     AppDatabase database_;
+    std::unique_ptr<ImageMaintenance> imageMaintenance_;
     std::unique_ptr<AutoStart> autoStart_;
     NavigationSidebar *sidebar_ = nullptr;
     WorkspaceBackground *background_ = nullptr;

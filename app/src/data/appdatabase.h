@@ -16,7 +16,7 @@ class WorkspaceRepository;
 class AppDatabase
 {
 public:
-    static constexpr int CurrentSchemaVersion = 11;
+    static constexpr int CurrentSchemaVersion = 12;
 
     struct ClipboardTab {
         int id = 0;

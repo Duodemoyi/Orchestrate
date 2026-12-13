@@ -1,0 +1,12 @@
+name: Orchestrate Windows x64
+on:
+  push:
+    branches: [main, "feat/**", "fix/**"]
+  workflow_dispatch:
+jobs:
+  regression:
+    runs-on: [self-hosted, windows, x64, orchestrate]
+    steps:
+      - uses: checkout
+      - name: Configure, build and test Qt
+        run: pwsh -NoProfile -File app/ci.ps1

@@ -655,6 +655,13 @@ QIcon paletteSwatch(const QString &id)
     const auto theme = resolveTheme(id);
     const auto &sidebar = theme.colors[size_t(Role::Sidebar)];
     const auto &accent = theme.colors[size_t(Role::Accent)];
+    return previewSwatch({sidebar.name(), accent.name()});
+}
+
+QIcon previewSwatch(const QStringList &colors)
+{
+    if (colors.size() < 2) return {};
+    const QColor sidebar(colors[0]), accent(colors[1]);
     const QSize size(22, 16);
     QPixmap pixmap(size * 4);
     pixmap.setDevicePixelRatio(4);
@@ -665,7 +672,8 @@ QIcon paletteSwatch(const QString &id)
     shape.addRoundedRect(QRectF(1, 1.5, 20, 13), 4, 4);
     painter.fillPath(shape, sidebar);
     painter.setClipPath(shape);
-    painter.fillRect(QRectF(12, 1, 10, 14), accent);
+    if (colors.size() == 3) painter.fillRect(QRectF(8, 1, 7, 14), QColor(colors[2]));
+    painter.fillRect(QRectF(colors.size() == 3 ? 14 : 12, 1, 10, 14), accent);
     painter.setClipping(false);
     QColor outline(accent);
     outline.setAlpha(84);

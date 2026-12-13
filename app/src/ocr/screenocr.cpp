@@ -1,4 +1,3 @@
-#include "platform/systemprogram.h"
 #include "screenocr.h"
 #include "platform/windowactivation.h"
 #include "ui/theme.h"
@@ -11,7 +10,6 @@
 #include <QDebug>
 #include <QDialog>
 #include <QDir>
-#include <QFile>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPointer>
@@ -488,14 +486,11 @@ void ScreenOcr::recognize(const QImage &image)
 void ScreenOcr::startRecognition(const QImage &image, const QPoint &anchor)
 {
     cancel();
-    QFile script(":/ocr/recognize.ps1");
     const QImage pixels = prepareForOcr(image);
-    if (pixels.isNull() || !script.open(QIODevice::ReadOnly)) {
+    if (pixels.isNull()) {
         reportFailure(QStringLiteral("无法读取识字区域，请重新框选。"), anchor);
         return;
     }
-    const QString command = QString::fromUtf8(script.readAll());
-    const auto encoded = QByteArrayView(reinterpret_cast<const char *>(command.utf16()), command.size() * 2).toByteArray().toBase64();
     auto *worker = new QProcess(this);
     worker_ = worker;
     QTimer::singleShot(30000, worker, [this, worker, anchor] {
@@ -506,7 +501,7 @@ void ScreenOcr::startRecognition(const QImage &image, const QPoint &anchor)
     connect(worker, &QProcess::errorOccurred, this, [this, anchor](QProcess::ProcessError error) {
         if (error != QProcess::FailedToStart) return;
         cancel();
-        reportFailure(QStringLiteral("无法启动 Windows PowerShell，请检查系统组件。"), anchor);
+        reportFailure(QStringLiteral("无法启动识字组件，请完整解压便携包后重试。"), anchor);
     });
     connect(worker, &QProcess::finished, this, [this, worker, anchor](int code, QProcess::ExitStatus status) {
         worker_ = nullptr;
@@ -520,12 +515,12 @@ void ScreenOcr::startRecognition(const QImage &image, const QPoint &anchor)
             if (!errorOutput.isEmpty())
                 qWarning().noquote() << QStringLiteral("屏幕识字失败（退出码 %1）：%2").arg(code).arg(errorOutput);
             if (code == 2) reportFailure(QStringLiteral("请在 Windows 语言设置中安装中文或英文的光学字符识别组件，然后重试。"), anchor);
+            else if (code == 4) reportFailure(QStringLiteral("识字超时，请缩小选区后重试。"), anchor);
             else if (code == 3) reportFailure(QStringLiteral("选区过大，请缩小后重试。"), anchor);
             else reportFailure(QStringLiteral("Windows 文字识别失败，请检查系统 OCR 语言组件后重试。"), anchor);
         }
     });
-    const auto powershell = systemProgram(QStringLiteral("WindowsPowerShell/v1.0/powershell.exe"));
-    worker->start(powershell, {"-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", QString::fromLatin1(encoded)});
+    worker->start(QDir(QCoreApplication::applicationDirPath()).filePath("OrchestrateOcr.exe"), {});
     if (worker_ != worker) return;
     showBusy(anchor);
     QDataStream header(worker);

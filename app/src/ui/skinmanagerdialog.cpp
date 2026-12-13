@@ -27,6 +27,8 @@ namespace {
 constexpr int NameColumn = 0;
 constexpr int StatusColumn = 1;
 constexpr int ActionColumn = 2;
+constexpr int UpdateColumn = 3;
+constexpr int VersionRole = Qt::UserRole + 3;
 constexpr int SkinIdRole = Qt::UserRole;
 constexpr int InstalledRole = Qt::UserRole + 1;
 constexpr int ActionEnabledRole = Qt::UserRole + 2;
@@ -139,12 +141,16 @@ SkinManagerDialog::SkinManagerDialog(SkinLibrary &library, ThemeAction activateT
 
     list_->setObjectName(QStringLiteral("skinManagerList"));
     list_->setAccessibleName(QStringLiteral("主题列表"));
-    list_->setAccessibleDescription(QStringLiteral("用方向键选择主题，按回车或空格启用或下载，按 Delete 删除已安装的扩展主题。"));
-    list_->setHeaderLabels({QStringLiteral("主题"), QStringLiteral("状态"), QStringLiteral("删除")});
+    list_->setAccessibleDescription(QStringLiteral("用方向键选择主题，按回车或空格启用或下载，按 Ctrl+U 更新，按 Delete 删除已安装的扩展主题。"));
+    list_->setHeaderLabels({QStringLiteral("主题"), QStringLiteral("状态"), QStringLiteral("删除"), QStringLiteral("更新")});
     list_->headerItem()->setTextAlignment(StatusColumn, Qt::AlignCenter);
     list_->headerItem()->setTextAlignment(ActionColumn, Qt::AlignCenter);
     list_->header()->setStretchLastSection(false);
     list_->header()->setSectionsMovable(false);
+    list_->header()->moveSection(UpdateColumn, ActionColumn);
+    list_->header()->setSectionResizeMode(UpdateColumn, QHeaderView::Fixed);
+    list_->setColumnWidth(UpdateColumn, 92);
+    list_->headerItem()->setTextAlignment(UpdateColumn, Qt::AlignCenter);
     list_->header()->setSectionResizeMode(NameColumn, QHeaderView::Stretch);
     list_->header()->setSectionResizeMode(StatusColumn, QHeaderView::Fixed);
     list_->header()->setSectionResizeMode(ActionColumn, QHeaderView::Fixed);
@@ -177,6 +183,7 @@ SkinManagerDialog::SkinManagerDialog(SkinLibrary &library, ThemeAction activateT
     connect(search_, &QLineEdit::textChanged, this, &SkinManagerDialog::filterRows);
     connect(list_, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem *item, int column) {
         if (column == StatusColumn) activateOrDownload(item);
+        else if (column == UpdateColumn) updateTheme(item);
         else if (column == ActionColumn) remove(item);
     });
     connect(list_, &QTreeWidget::customContextMenuRequested, this, [this](const QPoint &point) {
@@ -192,12 +199,13 @@ SkinManagerDialog::SkinManagerDialog(SkinLibrary &library, ThemeAction activateT
     });
     connect(&library_, &SkinLibrary::installFinished, this, [this](const QString &id, const QString &error) {
         downloadingId_.clear();
+        const bool update = std::exchange(updating_, false);
         if (error.isEmpty()) {
             downloadErrors_.remove(id);
-            showStatus(QStringLiteral("主题已下载，点击「启用」即可使用。"), {}, true);
+            showStatus(update ? QStringLiteral("主题已更新。") : QStringLiteral("主题已下载，点击「启用」即可使用。"), {}, true);
         } else {
             downloadErrors_.insert(id, error);
-            showStatus(QStringLiteral("下载失败：%1").arg(error), error, true);
+            showStatus((update ? QStringLiteral("更新失败，原主题仍可使用。%1") : QStringLiteral("下载失败：%1")).arg(error), error, true);
         }
         updateActions();
     });
@@ -225,6 +233,10 @@ bool SkinManagerDialog::eventFilter(QObject *object, QEvent *event)
         case Qt::Key_Return:
         case Qt::Key_Space:
             if (!key->isAutoRepeat()) activateOrDownload(item);
+            return true;
+        case Qt::Key_U:
+            if (key->modifiers() != Qt::ControlModifier) break;
+            if (!key->isAutoRepeat()) updateTheme(item);
             return true;
         case Qt::Key_Delete:
             if (!key->isAutoRepeat()) remove(item);
@@ -262,7 +274,9 @@ void SkinManagerDialog::refreshRows()
         }
     }
 
-    const auto updateOrAdd = [&previous](QTreeWidgetItem *group, const QString &id, const QString &name, bool installed) {
+    QHash<QString, SkinCatalogEntry> entries;
+    for (const auto &entry : library_.catalog()) entries.insert(entry.id, entry);
+    const auto updateOrAdd = [&previous, &entries](QTreeWidgetItem *group, const QString &id, const QString &name, bool installed, const QString &version = {}) {
         auto *item = previous.take(id);
         if (!item) {
             item = new QTreeWidgetItem(group);
@@ -271,9 +285,12 @@ void SkinManagerDialog::refreshRows()
             item->setTextAlignment(ActionColumn, Qt::AlignCenter);
         }
         item->setText(NameColumn, name);
-        item->setToolTip(NameColumn, tooltip(name));
+        const auto entry = entries.value(id);
+        const auto displayed = installed ? version : entry.version;
+        item->setToolTip(NameColumn, tooltip(displayed.isEmpty() ? name : name + " v" + displayed));
+        item->setData(NameColumn, VersionRole, installed && entry.newerThan(version) ? entry.version : QString());
         item->setData(NameColumn, InstalledRole, installed);
-        item->setIcon(NameColumn, installed ? UiTheme::paletteSwatch(id) : QIcon());
+        item->setIcon(NameColumn, installed ? UiTheme::paletteSwatch(id) : UiTheme::previewSwatch(entry.palette));
     };
 
     for (const auto &theme : UiTheme::builtInPalettes())
@@ -281,7 +298,7 @@ void SkinManagerDialog::refreshRows()
     QSet<QString> installedIds;
     for (const SkinTheme &skin : UiTheme::installedThemes()) {
         installedIds.insert(skin.id);
-        updateOrAdd(extensionGroup_, skin.id, skin.name, true);
+        updateOrAdd(extensionGroup_, skin.id, skin.name, true, skin.version);
     }
     for (const SkinCatalogEntry &skin : library_.catalog()) {
         if (!installedIds.contains(skin.id)) updateOrAdd(extensionGroup_, skin.id, skin.name, false);
@@ -314,6 +331,12 @@ void SkinManagerDialog::filterRows()
         group->setHidden(!groupMatches);
         group->setExpanded(true);
     }
+    bool offerUpdate = false;
+    for (int i = 0; i < extensionGroup_->childCount(); ++i) {
+        const auto *row = extensionGroup_->child(i);
+        if (!row->isHidden() && !row->data(NameColumn, VersionRole).toString().isEmpty()) offerUpdate = true;
+    }
+    list_->setColumnHidden(UpdateColumn, !offerUpdate);
     list_->setColumnHidden(ActionColumn, !canRemoveVisible);
     const auto *current = list_->currentItem();
     if (!current || !current->parent() || current->isHidden()) list_->setCurrentItem(firstMatch);
@@ -390,6 +413,14 @@ void SkinManagerDialog::updateRowActions(QTreeWidgetItem *item)
     item->setData(StatusColumn, Qt::AccessibleDescriptionRole, detail);
     item->setToolTip(StatusColumn, tooltip(detail));
 
+    const auto offered = item->data(NameColumn, VersionRole).toString();
+    const bool updating = updating_ && downloadingId_ == id;
+    const QString updateHint = offered.isEmpty() ? QString() : QStringLiteral("更新到 v%1（Ctrl+U）").arg(offered);
+    item->setText(UpdateColumn, offered.isEmpty() ? QString() : updating ? QStringLiteral("更新中…") : QStringLiteral("更新"));
+    item->setTextAlignment(UpdateColumn, Qt::AlignCenter);
+    item->setData(UpdateColumn, ActionEnabledRole, !offered.isEmpty() && !catalogLoading_ && downloadingId_.isEmpty());
+    item->setData(UpdateColumn, Qt::AccessibleTextRole, updateHint);
+    item->setToolTip(UpdateColumn, updateHint);
     const QString removeLabel = removable ? QStringLiteral("删除主题") : QString();
     const QString removeHint = removable ? QStringLiteral("删除此主题（Delete）") : QString();
     item->setIcon(ActionColumn, removable ? removeIcon : QIcon());
@@ -418,6 +449,16 @@ void SkinManagerDialog::activateOrDownload(QTreeWidgetItem *item)
     showStatus({});
     updateActions();
     library_.installTheme(id);
+}
+
+void SkinManagerDialog::updateTheme(QTreeWidgetItem *item)
+{
+    if (!item || item->isHidden() || !item->data(UpdateColumn, ActionEnabledRole).toBool() || library_.isBusy()) return;
+    updating_ = true;
+    downloadingId_ = item->data(NameColumn, SkinIdRole).toString();
+    showStatus({});
+    updateActions();
+    library_.installTheme(downloadingId_);
 }
 
 void SkinManagerDialog::remove(QTreeWidgetItem *item)

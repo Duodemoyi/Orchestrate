@@ -11,6 +11,7 @@
 #include <QFileInfo>
 #include <QSet>
 #include <QSqlDatabase>
+#include <QSqlRecord>
 #include <QStandardPaths>
 #include <QUuid>
 
@@ -301,6 +302,14 @@ bool AppDatabase::open(QString *errorMessage)
             )SQL"));
             if (!migrated) setError(errorMessage, preferences);
         }
+    }
+    if (migrated && version < 12) {
+        QSqlQuery images(database);
+        const auto columns = database.record("clipboard_items");
+        migrated = (columns.contains("image_hash") || images.exec("ALTER TABLE clipboard_items ADD COLUMN image_hash TEXT"))
+            && (columns.contains("image_bytes") || images.exec("ALTER TABLE clipboard_items ADD COLUMN image_bytes INTEGER NOT NULL DEFAULT 0"))
+            && images.exec("CREATE INDEX IF NOT EXISTS clipboard_image_refs ON clipboard_items(image_hash) WHERE image_hash IS NOT NULL");
+        if (!migrated) setError(errorMessage, images);
     }
     if (migrated) migrated = ensureWorkspaceSchema(database, errorMessage);
     if (migrated) migrated = ensureClipboardFingerprintIndex(database, errorMessage);

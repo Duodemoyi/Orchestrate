@@ -24,6 +24,50 @@ class SkinLibraryTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void previewUpdateAndRollback()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid() && writeInstalled(dir.path()));
+        Network network;
+        auto entry = catalogEntry();
+        entry["version"] = "1.10.0";
+        entry["palette"] = QJsonArray{"#334455", "#ddeeff"};
+        network.responses[CatalogPath] = {catalog({entry})};
+        SkinLibrary library(dir.path(), nullptr, CatalogUrl, &network);
+        QVERIFY(fetchCatalog(library));
+        const auto offered = library.catalog().first();
+        QCOMPARE(offered.palette.size(), 2);
+        QVERIFY(offered.newerThan("1.9.9"));
+        QVERIFY(!offered.newerThan("2.0.0"));
+        QSignalSpy finished(&library, &SkinLibrary::installFinished);
+        auto next = manifest(true);
+        next["version"] = "1.9.9";
+        network.responses[ManifestPath] = {json(next)};
+        library.installTheme(Id);
+        QTRY_COMPARE(finished.size(), 1);
+        QVERIFY(!finished.last()[1].toString().isEmpty());
+        QVERIFY(library.installedTheme(Id)->version.isEmpty());
+        next["version"] = offered.version;
+        network.responses[ManifestPath] = {json(next)};
+        network.responses[SidebarPath] = {"bad"};
+        library.installTheme(Id);
+        QTRY_COMPARE(finished.size(), 2);
+        QVERIFY(!finished.last()[1].toString().isEmpty());
+        QVERIFY(library.installedTheme(Id)->version.isEmpty());
+        network.responses[SidebarPath] = {sidebarImage()};
+        library.installTheme(Id);
+        QTRY_COMPARE(finished.size(), 3);
+        QVERIFY(finished.last()[1].toString().isEmpty());
+        QCOMPARE(library.installedTheme(Id)->version, offered.version);
+        const auto calls = network.requests.size();
+        library.installTheme(Id);
+        QCOMPARE(network.requests.size(), calls);
+        entry["palette"] = QJsonArray{"red", "#001122"};
+        network.responses[CatalogPath] = {catalog({entry})};
+        QVERIFY(!fetchCatalog(library));
+        QCOMPARE(library.catalog().first().palette, offered.palette);
+    }
+
     void interruptedAndCancelledDownloadsAreAtomicAndCanRetryOffline()
     {
         QTemporaryDir dir;

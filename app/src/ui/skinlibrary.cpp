@@ -19,6 +19,7 @@
 #include <QSet>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QVersionNumber>
 #include <QtConcurrentRun>
 #include <QtEndian>
 #include <algorithm>
@@ -66,6 +67,12 @@ QJsonObject versionedObject(const QByteArray &bytes)
     return object.value(QStringLiteral("schemaVersion")).toInt() == 1 ? object : QJsonObject{};
 }
 
+bool validVersion(const QJsonValue &version)
+{
+    static const QRegularExpression format(R"(\A(0|[1-9][0-9]{0,5})(\.(0|[1-9][0-9]{0,5})){2}\z)");
+    return version.isUndefined() || format.match(version.toString()).hasMatch();
+}
+
 std::optional<QList<SkinCatalogEntry>> parseCatalog(const QByteArray &bytes)
 {
     const auto themes = versionedObject(bytes).value(QStringLiteral("themes"));
@@ -81,7 +88,18 @@ std::optional<QList<SkinCatalogEntry>> parseCatalog(const QByteArray &bytes)
         const auto name = object.value(QStringLiteral("name")).toString();
         if (!validId(id) || !validName(name) || ids.contains(id)) return std::nullopt;
         ids.insert(id);
-        catalog.append({id, name});
+        if (!validVersion(object.value("version"))) return std::nullopt;
+        SkinCatalogEntry item{id, name, object.value("version").toString()};
+        if (object.contains("palette")) {
+            static const QRegularExpression color(R"(\A#[a-fA-F0-9]{6}\z)");
+            const auto values = object.value("palette").toArray();
+            if (values.size() < 2 || values.size() > 3) return std::nullopt;
+            for (const auto &value : values) {
+                if (!color.match(value.toString()).hasMatch()) return std::nullopt;
+                item.palette.append(value.toString());
+            }
+        }
+        catalog.append(item);
     }
     return catalog;
 }
@@ -96,6 +114,8 @@ std::optional<SkinTheme> parseManifest(const QByteArray &bytes, const QString &e
         {},
         {}
     };
+    if (!validVersion(object.value("version"))) return std::nullopt;
+    theme.version = object.value("version").toString();
     if (theme.id != expectedId || !validName(theme.name)
         || (theme.base != QStringLiteral("light") && theme.base != QStringLiteral("dark")))
         return std::nullopt;
@@ -150,6 +170,7 @@ std::optional<SkinTheme> parseManifest(const QByteArray &bytes, const QString &e
         if (!fraction("anchorX", bg.anchorX) || !fraction("tintLeft", bg.tintLeft)
             || !fraction("tintRight", bg.tintRight)) return std::nullopt;
     }
+    theme.background.revision = theme.version;
     return theme;
 }
 
@@ -279,6 +300,12 @@ bool allowedSource(const QUrl &url)
 }
 }
 
+bool SkinCatalogEntry::newerThan(const QString &installedVersion) const
+{
+    return !version.isEmpty() && (installedVersion.isEmpty()
+        || QVersionNumber::fromString(version) > QVersionNumber::fromString(installedVersion));
+}
+
 QUrl SkinLibrary::defaultCatalogUrl()
 {
     return QUrl(QStringLiteral("https://api.atomgit.com/api/v5/repos/Duodemoyi/Orchestrate-skins/raw/catalog.json"));
@@ -346,13 +373,14 @@ void SkinLibrary::installTheme(const QString &id)
         emit installFinished(id, QStringLiteral("皮肤不在已加载的目录中。"));
         return;
     }
-    if (installedTheme(id)) {
+    if (auto current = installedTheme(id); current && !entry->newerThan(current->version)) {
         emit installFinished(id, {});
         return;
     }
 
     installId_ = id;
     installName_ = entry->name;
+    installVersion_ = entry->version;
     request_ = Request::Manifest;
     fetch(assetUrl(catalogUrl_, id, ManifestFile), ManifestLimit);
 }
@@ -503,7 +531,7 @@ void SkinLibrary::completeRequest(const QByteArray &bytes, QString error)
     }
     if (request_ == Request::Manifest) {
         const auto theme = parseManifest(bytes, installId_);
-        if (!theme || theme->name != installName_) {
+        if (!theme || theme->name != installName_ || theme->version != installVersion_) {
             completeInstall(QStringLiteral("皮肤配置无效或与目录不符。"));
             return;
         }
@@ -565,6 +593,7 @@ void SkinLibrary::completeInstall(const QString &error)
     ++validationGeneration_;
     const auto id = std::exchange(installId_, {});
     installName_.clear();
+    installVersion_.clear();
     manifest_.clear();
     assets_.clear();
     pendingAssets_.clear();
@@ -582,7 +611,10 @@ QString SkinLibrary::publish()
     QDir root(installRoot_);
     const auto target = root.filePath(installId_);
     const auto existing = themeDirectory(root, installId_);
-    if (readInstalled(existing)) return {};
+    if (const auto current = readInstalled(existing)) {
+        const SkinCatalogEntry entry{installId_, installName_, installVersion_};
+        if (!entry.newerThan(current->version)) return QStringLiteral("本地主题已变化，请刷新目录。");
+    }
     const QFileInfo targetInfo(target);
     const bool needsReplacement = targetInfo.exists() || hasLink(targetInfo);
     if (needsReplacement && !hasOnlyPackageFiles(existing))
@@ -598,10 +630,10 @@ QString SkinLibrary::publish()
         if (!writeFile(files.filePath(it.key()), it.value())) return QStringLiteral("无法写入皮肤素材：%1").arg(it.key());
     }
 
-    // Publish a complete directory. A valid previous installation is never replaced.
+    // Retain the previous directory until the complete replacement has been published.
     const auto previous = stage.filePath(QStringLiteral("previous"));
     if (needsReplacement && !root.rename(target, previous))
-        return QStringLiteral("无法移除损坏的皮肤目录。");
+        return QStringLiteral("无法替换主题目录，原主题已保留。");
     if (root.rename(package, target)) return {};
     if (needsReplacement && !root.rename(previous, target)) {
         stage.setAutoRemove(false);

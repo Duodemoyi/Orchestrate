@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(Orchestrate VERSION 1.2.0 LANGUAGES CXX)
+project(Orchestrate VERSION 1.2.2 LANGUAGES CXX)
 
 option(ORCHESTRATE_DEV_BUILD "Use the development executable and display name" ON)
 if(ORCHESTRATE_DEV_BUILD)
@@ -41,6 +41,18 @@ target_link_libraries(OrchestrateUi PRIVATE Qt6::Concurrent)
 target_include_directories(OrchestrateUi PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 if(WIN32)
     target_link_libraries(OrchestrateUi PRIVATE dwmapi user32)
+endif()
+
+if(WIN32)
+    add_executable(OrchestrateOcr WIN32 src/ocr/ocrworker.cpp)
+    target_link_libraries(OrchestrateOcr PRIVATE Qt6::Core runtimeobject)
+    # WinRT supplies the implementation outside this binary. GCC must preserve
+    # virtual dispatch even for the local ABI types without C++ subclasses.
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        target_compile_options(OrchestrateOcr PRIVATE -fno-devirtualize)
+    endif()
+    orchestrate_enable_warnings(OrchestrateOcr)
+    install(TARGETS OrchestrateOcr RUNTIME DESTINATION bin)
 endif()
 
 add_subdirectory(third_party)
@@ -109,6 +121,7 @@ target_link_libraries(OrchestrateClipboard PRIVATE Qt6::Concurrent)
 target_include_directories(OrchestrateClipboard PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
 add_library(OrchestrateData STATIC
+    src/data/clipboardimages.cpp src/data/clipboardimages.h
     src/data/workspacebackup.cpp src/data/workspacebackup.h
     src/data/appdatabase.cpp src/data/appdatabase.h
     src/data/repositorybase.cpp src/data/repositorybase.h src/data/repositoryhelpers.h
@@ -137,6 +150,7 @@ target_include_directories(OrchestrateNotifications PUBLIC ${CMAKE_CURRENT_SOURC
 add_library(OrchestrateApplication STATIC
     src/ocr/screenocr.cpp src/ocr/screenocr.h
     src/platform/clipboardpaste.cpp src/platform/clipboardpaste.h
+    src/imagemaintenance.cpp src/imagemaintenance.h
     src/mainwindow.cpp
     src/mainwindow.h
     src/startupcoordinator.cpp src/startupcoordinator.h
@@ -165,6 +179,7 @@ target_link_libraries(OrchestrateApplication PRIVATE Qt6::Concurrent)
 target_include_directories(OrchestrateApplication PUBLIC
     ${CMAKE_CURRENT_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR}/src)
 if (WIN32)
+    add_dependencies(OrchestrateApplication OrchestrateOcr)
     target_sources(OrchestrateApplication PRIVATE src/platform/portablelauncher.cpp src/platform/portablelauncher.h)
     target_link_libraries(OrchestrateApplication PRIVATE ole32 shell32 uuid)
 endif()

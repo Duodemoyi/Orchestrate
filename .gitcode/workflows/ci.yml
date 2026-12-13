@@ -1,0 +1,17 @@
+name: Orchestrate CI
+on:
+  push:
+    branches: [main, "feat/**", "fix/**"]
+  pull_request:
+    branches: [main]
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: checkout
+      - name: Check provenance and offline release contract
+        run: |
+          set -eu
+          python3 app/release.py check
+          python3 app/tests/test_release.py
+          python3 app/tests/test_verify_package.py

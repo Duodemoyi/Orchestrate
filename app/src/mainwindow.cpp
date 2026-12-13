@@ -24,7 +24,7 @@
 #include "ui/skinlibrary.h"
 #include "ui/skinmanagerdialog.h"
 #include "ui/workspacebackground.h"
-#include "widgets/recordimagestore.h"
+#include "imagemaintenance.h"
 #include "update/updatewidget.h"
 #include "workspacenavigator.h"
 #include "data/workspacerepository.h"
@@ -116,26 +116,7 @@ MainWindow::MainWindow(QWidget *parent, std::unique_ptr<AutoStart> autoStart, QN
     }
 
     const QString skinDirectory = QFileInfo(database_.databasePath()).dir().filePath(QStringLiteral("skins"));
-    const QString recordImagesDirectory = QFileInfo(database_.databasePath()).dir().filePath(QStringLiteral("record-images"));
-    {
-        QSet<QString> referencedImages;
-        QString readError;
-        const auto projects = database_.projects(&readError);
-        bool ok = readError.isEmpty();
-        if (ok) {
-            for (const auto &project : projects) {
-                const auto records = database_.workRecords(project.id, &readError);
-                if (!readError.isEmpty()) { ok = false; break; }
-                for (const auto &record : records) {
-                    referencedImages.unite(RecordImageStore::extractIds(record.summary));
-                    referencedImages.unite(RecordImageStore::extractIds(record.content));
-                }
-            }
-        }
-        if (ok) {
-            RecordImageStore::pruneUnreferenced(recordImagesDirectory, referencedImages);
-        }
-    }
+    imageMaintenance_ = std::make_unique<ImageMaintenance>(database_.databasePath());
     skinLibrary_ = new SkinLibrary(skinDirectory, this, SkinLibrary::defaultCatalogUrl(), skinNetwork);
     UiTheme::setInstalledThemes(skinLibrary_->installedThemes());
 
@@ -227,6 +208,7 @@ MainWindow::MainWindow(QWidget *parent, std::unique_ptr<AutoStart> autoStart, QN
 
 MainWindow::~MainWindow()
 {
+    imageMaintenance_.reset();
     quickClipboard_.reset();
     delete std::exchange(screenOcr_, nullptr);
     delete std::exchange(skinLibrary_, nullptr);
@@ -377,6 +359,20 @@ void MainWindow::showEvent(QShowEvent *event)
 {
     refreshBatteryPower();
     QMainWindow::showEvent(event);
+    scheduleMaintenance();
+}
+
+void MainWindow::scheduleMaintenance()
+{
+    if (!imageMaintenance_ || startupInProgress_ || !isVisible() || maintenanceScheduled_) return;
+    maintenanceScheduled_ = true;
+    QTimer::singleShot(1000, this, [this] {
+        if (!isVisible() || startupInProgress_) {
+            maintenanceScheduled_ = false;
+            return;
+        }
+        if (imageMaintenance_) imageMaintenance_->start();
+    });
 }
 
 void MainWindow::openSkinManager(QWidget *source)
@@ -701,6 +697,7 @@ void MainWindow::setStartupInProgress(bool active)
 {
     startupInProgress_ = active;
     centralWidget()->setVisible(!active);
+    if (!active) scheduleMaintenance();
 #ifdef Q_OS_WIN
     if (QApplication::platformName() == QStringLiteral("windows")) {
         // Package verification observes the native title. With the expanded
@@ -813,6 +810,7 @@ void MainWindow::transferWorkspace(bool restore)
             return;
         }
     }
+    imageMaintenance_.reset();
     auto job = BackupDialog::run(this, restore);
     if (!job || !savePendingChanges()) return;
     pendingRestore_ = std::move(job);

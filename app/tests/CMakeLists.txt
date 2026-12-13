@@ -91,12 +91,14 @@ add_test(NAME automation_contract COMMAND AutomationContractTest
 set_tests_properties(automation_contract PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
 add_test(NAME tool_copy COMMAND ${CMAKE_COMMAND} "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/tool-copy-test"
     "-DSYNC_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/../cmake/SyncBuiltinTools.cmake" -P "${CMAKE_CURRENT_SOURCE_DIR}/test_tool_copy.cmake")
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
+find_package(Python3 3.11 REQUIRED COMPONENTS Interpreter)
+file(TO_CMAKE_PATH "${Python3_EXECUTABLE}" python_executable_path)
 target_compile_definitions(AutomationContractTest PRIVATE
-    ORCHESTRATE_PYTHON_EXECUTABLE="${Python3_EXECUTABLE}")
+    ORCHESTRATE_PYTHON_EXECUTABLE="${python_executable_path}")
 find_package(Git REQUIRED)
 if(Python3_Interpreter_FOUND)
     add_test(NAME adapter_example COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/test_adapter_example.py")
+    add_test(NAME release_contract COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/test_release.py")
     add_test(NAME verify_package COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/test_verify_package.py")
 endif()
 add_executable(BuiltinAcceptanceTest test_builtin_acceptance.cpp)
@@ -139,6 +141,13 @@ target_include_directories(ClipboardTest PRIVATE ../src)
 target_link_libraries(ClipboardTest PRIVATE OrchestrateClipboard OrchestrateText OrchestrateShortcut OrchestrateAutoStart OrchestrateUpdate Qt6::Test)
 set_target_properties(ClipboardTest PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_CURRENT_BINARY_DIR}/clipboard-test>")
 add_test(NAME clipboard COMMAND ClipboardTest -o "${CMAKE_CURRENT_BINARY_DIR}/clipboard-test/results.txt,txt" -o -,txt)
+if(WIN32)
+    add_custom_target(SyncOcrTestWorker ALL
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:ClipboardTest>"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:OrchestrateOcr>" "$<TARGET_FILE_DIR:ClipboardTest>/OrchestrateOcr.exe"
+        DEPENDS OrchestrateOcr)
+    add_dependencies(ClipboardTest SyncOcrTestWorker)
+endif()
 add_custom_target(SyncMathTestWorkers ALL DEPENDS OrchestrateMath)
 foreach(math_test MarkdownEditTest MathPreviewTest HeadingTextTest BuiltinAcceptanceTest ClipboardTest)
     add_custom_command(TARGET SyncMathTestWorkers POST_BUILD

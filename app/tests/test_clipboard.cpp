@@ -1,4 +1,7 @@
 #include "mainwindow.h"
+#include "imagemaintenance.h"
+#include "widgets/recordimagestore.h"
+#include "data/workspacebackup.h"
 #include "test_support.h"
 #include "clipboard/clipboardcontent.h"
 #include "clipboard/clipboardmonitor.h"
@@ -24,6 +27,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPainter>
+#include <QProcess>
 #include <QLabel>
 #include <QMessageBox>
 #include <QMenu>
@@ -111,6 +115,132 @@ private slots:
         db=std::make_unique<AppDatabase>(); error.clear(); QVERIFY2(db->open(&error),qPrintable(error));
     }
     void cleanup() { db.reset(); QApplication::clipboard()->clear(); }
+
+    void legacyImagesMigrateDeduplicateAndRecover()
+    {
+        QMimeData mime;
+        QImage image(80, 80, QImage::Format_RGB32);
+        image.fill(Qt::darkBlue);
+        mime.setImageData(image);
+        mime.setText("caption");
+        AppDatabase::ClipboardItem entry;
+        entry.tabId = 1;
+        QVERIFY(ClipboardContent::read(&mime, &entry));
+        const auto path = db->databasePath();
+        QDir data = QFileInfo(path).dir();
+        QDir images(data.filePath("clipboard-images"));
+        QVERIFY(sql("DROP INDEX clipboard_image_refs"));
+        QVERIFY(sql("ALTER TABLE clipboard_items DROP COLUMN image_hash"));
+        QVERIFY(sql("ALTER TABLE clipboard_items DROP COLUMN image_bytes"));
+        QVERIFY(sql("PRAGMA user_version=11"));
+        QVERIFY(sql(QString("INSERT INTO clipboard_items(tab_id,text,kind,payload,fingerprint,position,created_at,updated_at) "
+                            "VALUES(1,'caption','image',X'%1',X'%2',0,'t','t')")
+                    .arg(QString::fromLatin1(entry.payload.toHex()), QString::fromLatin1(entry.fingerprint.toHex()))));
+        QTemporaryDir legacy;
+        QVERIFY(legacy.isValid());
+        WorkspaceBackup previous(QDir(qApp->applicationDirPath()));
+        const auto oldArchive = legacy.filePath("v11.orbk");
+        QVERIFY(previous.create(oldArchive).isEmpty());
+        QVERIFY(previous.prepare(oldArchive).isEmpty());
+        db.reset();
+        db = std::make_unique<AppDatabase>();
+        QVERIFY2(db->open(&error), qPrintable(error));
+        QVERIFY(!QDir(data.filePath("backups")).entryList({"schema-11-*.sqlite3"}).isEmpty());
+        QCOMPARE(db->clipboardItem(1).payload, entry.payload);
+        ImageMaintenance job(path);
+        job.start();
+        job.wait();
+        QCOMPARE(images.entryList({"*.png"}).size(), 1);
+        QCOMPARE(db->clipboardItem(1).payload, entry.payload);
+        QVERIFY2(db->saveClipboardItem(&entry, &error), qPrintable(error));
+        QCOMPARE(images.entryList({"*.png"}).size(), 1);
+        const auto file = images.filePath(images.entryList({"*.png"}).first());
+        QVERIFY(db->deleteClipboardItems({1}, &error));
+        ImageMaintenance shared(path);
+        shared.start();
+        shared.wait();
+        QCOMPARE(db->clipboardItem(entry.id).payload, entry.payload);
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const auto archive = tmp.filePath("images.orbk");
+        WorkspaceBackup backup(QDir(qApp->applicationDirPath()));
+        QVERIFY2(backup.create(archive).isEmpty(), "backup failed");
+        QVERIFY(backup.prepare(archive).isEmpty());
+        QFile corrupt(file);
+        QVERIFY(corrupt.open(QIODevice::WriteOnly));
+        corrupt.write("bad");
+        corrupt.close();
+        QVERIFY(!db->clipboardItem(entry.id, &error).id);
+        QVERIFY(!backup.create(tmp.filePath("broken.orbk")).isEmpty());
+        QVERIFY(db->deleteClipboardItems({entry.id}, &error));
+        ImageMaintenance cleanup(path);
+        cleanup.start();
+        cleanup.wait();
+        QVERIFY(!QFileInfo::exists(file));
+        // Restore into an isolated installation, leaving the test executable and its live DB alone.
+        QDir install(tmp.filePath("restored"));
+        QVERIFY(install.mkpath("data"));
+        WorkspaceBackup restore(install);
+        QVERIFY(restore.prepare(archive).isEmpty());
+        const auto relative = "data/clipboard-images/" + QFileInfo(file).fileName();
+        QVERIFY(restore.install([&](QString *) { return install.exists(relative); }).isEmpty());
+        QFile restored(install.filePath(relative));
+        QVERIFY(restored.open(QIODevice::ReadOnly));
+        QCOMPARE(QCryptographicHash::hash(restored.readAll(), QCryptographicHash::Sha256).toHex(),
+                 QFileInfo(file).baseName().toLatin1());
+        restored.close();
+        WorkspaceBackup rollback(install);
+        QVERIFY(rollback.prepare(oldArchive).isEmpty());
+        QVERIFY(!rollback.install([](QString *) { return false; }).isEmpty());
+        QVERIFY(install.exists(relative));
+        QVERIFY(WorkspaceBackup::pendingRestore(install).isEmpty());
+    }
+
+    void automaticByteBudgetPreservesEditedAndManualEntries()
+    {
+        auto oldest = item("oldest"), editing = item("editing"), manual = item("manual"), fresh = item("fresh");
+        QVERIFY(db->captureClipboardItem(&oldest, 100));
+        QVERIFY(db->captureClipboardItem(&editing, 100));
+        QVERIFY(db->saveClipboardItem(&manual));
+        // Synthetic lengths exercise the budget without allocating a gigabyte.
+        QVERIFY(sql("UPDATE clipboard_items SET image_bytes=1073741824"));
+        QVERIFY(db->captureClipboardItem(&fresh, 100, &error, {editing.id}));
+        const auto list = db->clipboardItems(1, 0);
+        QList<int> ids;
+        for (const auto &entry : list) ids.append(entry.id);
+        QVERIFY(!ids.contains(oldest.id));
+        QVERIFY(ids.contains(editing.id) && ids.contains(manual.id) && ids.contains(fresh.id));
+    }
+
+    void backgroundPruningProtectsLiveEditorsAndReferences()
+    {
+        const auto path = db->databasePath();
+        QDir dir(QFileInfo(path).dir().filePath("record-images"));
+        QVERIFY(dir.mkpath("."));
+        const QString keep = QString(32, 'a') + ".png", orphan = QString(32, 'b') + ".png";
+        for (const auto &id : {keep, orphan}) {
+            QFile file(dir.filePath(id));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("fixture");
+        }
+        QVERIFY(sql("INSERT INTO projects(name,created_at,updated_at) VALUES('demo','t','t')"));
+        QVERIFY2(sql(QString("INSERT INTO project_work_records(project_id,title,summary,content,created_at,updated_at) "
+                             "VALUES(1,'note','![image](record-image:%1)','','t','t')").arg(keep)), qPrintable(error));
+        ImageMaintenance cancelled(path);
+        cancelled.stop();
+        cancelled.start();
+        QVERIFY(dir.exists(orphan));
+        ImageMaintenance busy(path);
+        RecordImageStore editor(dir.path());
+        busy.start();
+        busy.wait();
+        QVERIFY(dir.exists(orphan));
+        ImageMaintenance clean(path);
+        clean.start();
+        clean.wait();
+        QVERIFY(dir.exists(keep));
+        QVERIFY(!dir.exists(orphan));
+    }
 
     void quickClipboardCyclesTabsAndCopiesFromTray()
     {
@@ -531,6 +661,45 @@ private slots:
         picker.openAtCursor({}, 0, shortError);
         QTRY_COMPARE(label->height(), singleLine);
         QCOMPARE(picker.height(), shortWindow);
+    }
+
+    void nativeWorkerRejectsIncompletePixels()
+    {
+        QProcess worker;
+        worker.start(QDir(qApp->applicationDirPath()).filePath("OrchestrateOcr.exe"), {});
+        QVERIFY(worker.waitForStarted(5000));
+        worker.write(QByteArray::fromHex("2000000020000000ff"));
+        worker.closeWriteChannel();
+        QVERIFY(worker.waitForFinished(5000));
+        QCOMPARE(worker.exitStatus(), QProcess::NormalExit);
+        QCOMPARE(worker.exitCode(), 3);
+        QVERIFY(worker.readAllStandardOutput().isEmpty());
+    }
+
+    void nativeWorkerReadsSyntheticText()
+    {
+        QImage image(500, 132, QImage::Format_RGB32);
+        image.fill(Qt::white);
+        QPainter painter(&image);
+        QFont font("Microsoft YaHei");
+        font.setPixelSize(36);
+        painter.setFont(font);
+        painter.drawText(20, 65, "Orchestrate ABC 123");
+        painter.end();
+        QProcess worker;
+        worker.start(QDir(qApp->applicationDirPath()).filePath("OrchestrateOcr.exe"), {});
+        QVERIFY(worker.waitForStarted(5000));
+        QDataStream header(&worker);
+        header.setByteOrder(QDataStream::LittleEndian);
+        header << qint32(image.width()) << qint32(image.height());
+        worker.write(reinterpret_cast<const char *>(image.constBits()), image.sizeInBytes());
+        worker.closeWriteChannel();
+        QVERIFY(worker.waitForFinished(30000));
+        QCOMPARE(worker.exitStatus(), QProcess::NormalExit);
+        if (worker.exitCode() == 2) QSKIP("No Windows recognizer language installed");
+        QCOMPARE(worker.exitCode(), 0);
+        const auto text = worker.readAllStandardOutput();
+        QVERIFY2(text.contains("123"), text.constData());
     }
 
     void screenSelectionCopiesChineseAndEnglish()
