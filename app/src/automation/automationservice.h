@@ -27,10 +27,13 @@ public:
         bool outputTruncated = false;
         qint64 outputOffset = 0;
         bool outputEndedWithCr = false;
+        RunOutcomeKind outcome = RunOutcomeKind::Succeeded;
     };
 
     bool hasRunningCommands() const;
     bool busy(int toolId) const;
+    bool canRun(int toolId, const AppDatabase::ToolCommand &command) const;
+    RunId activeRun(int toolId) const { return activeRuns_.value(toolId); }
     bool findTool(int toolId, AppDatabase::AutomationTool *tool) const;
     void syncBuiltinTools();
     static QString examplePath();
@@ -67,6 +70,8 @@ private:
                          const QJsonObject &state, const QString &error);
     void applyStateResult(int toolId, bool success, const QJsonObject &state, const QString &error);
     void handleRunConverged(const RunId &id, RunOutcomeKind outcome);
+    void runControl(AppDatabase::AutomationTool tool, const AppDatabase::ToolCommand &command,
+                    const QStringList &arguments);
     void appendRunOutput(int toolId, const QString &text);
     static constexpr qsizetype maxRunOutputChars = 256 * 1024;
 
@@ -79,6 +84,7 @@ private:
     QSet<int> stateReadsInFlight_;
     QHash<int, RunRecord> runRecords_;
     QHash<int, QPointer<QProcess>> runningProcesses_;
+    QSet<int> controlsInFlight_;
     QHash<int, RunId> activeRuns_;
     QHash<QString, RunKind> runKinds_;
 };

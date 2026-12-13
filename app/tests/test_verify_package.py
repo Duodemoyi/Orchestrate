@@ -93,6 +93,27 @@ class SchemaFixtures(unittest.TestCase):
                 "background", "background_timeout_seconds", "self_popup", "stable_key",
             ])
 
+    def test_schema13_requires_safe_control_defaults_and_modes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "current.sqlite3"
+            self.create_schema11(path)
+            with closing(sqlite3.connect(path)) as connection, connection:
+                connection.execute("PRAGMA user_version=13")
+                connection.execute("CREATE TABLE clipboard_items (image_hash TEXT, image_bytes INTEGER)")
+                connection.execute("ALTER TABLE tool_commands ADD COLUMN interactive INTEGER NOT NULL DEFAULT 0")
+            with self.assertRaisesRegex(AssertionError, "control"):
+                verify_package.verify_database(path, 13)
+            with closing(sqlite3.connect(path)) as connection, connection:
+                connection.execute("ALTER TABLE tool_commands ADD COLUMN control INTEGER NOT NULL DEFAULT 0")
+                connection.execute("INSERT INTO tool_commands (stable_key) VALUES ('ordinary')")
+                connection.execute("INSERT INTO tool_commands (stable_key,control) VALUES ('control',1)")
+            result = verify_package.verify_database(path, 13)
+            self.assertIn("control", result["schema11"]["command_columns"])
+            with closing(sqlite3.connect(path)) as connection, connection:
+                connection.execute("UPDATE tool_commands SET background=1 WHERE control=1")
+            with self.assertRaisesRegex(AssertionError, "Invalid control"):
+                verify_package.verify_database(path, 13)
+
     def test_schema10_remains_a_supported_generic_check(self):
         with tempfile.TemporaryDirectory() as temporary:
             database = Path(temporary) / "old.sqlite3"

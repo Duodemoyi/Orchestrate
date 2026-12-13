@@ -69,6 +69,7 @@ WSL 需已安装目标发行版及工具依赖。SSH 需本机 OpenSSH 和可用
 | `high_risk` | 布尔值，默认 false；高风险命令执行前需确认。 |
 | `self_popup` | 布尔值，默认 false。命令自行弹窗时填 true。工作台会关闭该命令的结束提醒，重新读取声明也会同步关闭。 |
 | `background` | 布尔值，默认 false。后台启动器退出后从工具状态读取本次任务的结果。与 `interactive: true` 互斥。 |
+| `control` | 布尔值，默认 false。控制命令可在后台启动器成功退出、仍在等待任务结果时执行。不能同时使用 `background` 或 `interactive`。 |
 | `background_timeout_seconds` | 仅后台命令可填，整数 1–86400，默认 900 秒。 |
 
 参数名通过 `{key}` 引用，例如 `"arguments":["run.py","--count","{count}"]`：
@@ -76,16 +77,16 @@ WSL 需已安装目标发行版及工具依赖。SSH 需本机 OpenSSH 和可用
 | 参数字段 | 规则 |
 | --- | --- |
 | `key` | 必填、命令内唯一；英文字母、数字、`_`、`.`、`-`。 |
-| `type` | 默认 `string`；还支持 `integer`、`number`、`time`、`choice`、`boolean`、`readonly`、`file`、`directory`。 |
+| `type` | 默认 `string`；还支持 `integer`、`number`、`time`、`choice`、`multichoice`、`boolean`、`readonly`、`file`、`directory`。 |
 | `label`、`description` | 显示名与说明；label 默认使用 key。 |
 | `default` | 与类型一致的默认值。 |
 | `required` | 布尔值；readonly 不可必填，也不可作为命令参数。 |
 | `state_key` | 状态对象的点分路径；存在且非 null 时优先于 default，不支持数组下标。 |
 | `placeholder` | string 的输入提示或 readonly 的缺值文字。 |
 | `min`、`max`、`step`、`unit` | 数值类型；默认 0、1000000、1、无单位，单位不传入命令。 |
-| `options` | choice 的非空数组；标量或 `{"value":"a","label":"名称","description":"说明"}`，值不能重复。 |
+| `options` | choice 或 multichoice 的非空数组；标量或 `{"value":"a","label":"名称","description":"说明"}`，值不能重复。 |
 | `options_state_key` | 从状态读取 choice 数组的点分路径。 |
-| `options_source` | 从文件或命令读取 choice，见下一节。三种选项来源互斥。 |
+| `options_source` | 从文件或命令读取单选或多选，见下一节。三种选项来源互斥。 |
 | `text`、`true_value`、`false_value` | boolean 的标签与参数映射；映射默认 `"true"`、`"false"`。 |
 | `flag`、`omit_empty` | 如 `"flag":"--name","omit_empty":true`，空值时连同紧邻的前置 flag 一起省略。 |
 
@@ -96,11 +97,39 @@ WSL 需已安装目标发行版及工具依赖。SSH 需本机 OpenSSH 和可用
 - 整项 `{key}` 为空时移除该项；`--name={key}` 为空时仍传 `--name=`。固定空字符串保留。
 - 未设置匹配的 flag/omit_empty 时，空值不会移除前面的 `--name`。
 - string 裁剪首尾空白，time 输出 `HH:mm`，choice 传 value，boolean 传映射值。
+- `multichoice` 用复选列表显示。默认不勾选，`default` 和 `state_key` 指向的值使用字符串数组。勾选后，按显示顺序将选项的 value 编成一个 JSON 字符串数组参数，例如 `--targets=["a","b"]`。无选择时按空值处理。必填时至少勾选一项，刷新后有已选值失效会清空整组选择。
 - 动态 choice 失效时清空选择，必须重新选择；带 state_key 的 choice 缺值时不退回 default 或首项。
 
 脚本须显式使用解释器，例如 PowerShell 加 `-File`，Python 加脚本路径。客户端不会替你处理 shell 运算符或激活 Conda。命令行和输出会展示，勿放入凭证；业务权限仍由工具核验。
 
-同一客户端每次为一个工具运行一条命令。右键单条命令可开启“任务结束时提醒”，默认关闭。提醒按工具、执行目标和命令保存。旧声明可省略命令 id，工作台按唯一的执行配置匹配。重复或有歧义的匿名命令在重载后默认关闭提醒。普通命令按退出结果报告成功或失败，交互命令打开外部终端后显示“已打开终端”。工具负责停止任务、调度和业务锁。最近运行保留末尾 256 Ki 个 UTF-16 代码单元，完整日志由工具保存。
+同一客户端每个工具同时只运行一条普通命令。右键单条命令可开启“任务结束时提醒”，默认关闭。提醒按工具、执行目标和命令保存。旧声明可省略命令 id，工作台按唯一的执行配置匹配。重复或有歧义的匿名命令在重载后默认关闭提醒。普通命令按退出结果报告成功或失败，交互命令打开外部终端后显示“已打开终端”。工具负责停止任务、调度和业务锁。最近运行保留末尾 256 Ki 个 UTF-16 代码单元，完整日志由工具保存。
+
+### 多选示例
+
+v1.3.0 起支持多选和控制命令。旧客户端不能解析 `multichoice`，请先升级再重新读取声明。以下命令让用户选择导出格式，脚本可对 `--formats` 的值调用 `json.loads` 取得数组。
+
+```json
+{
+  "id": "export",
+  "name": "导出文档",
+  "executable": "python",
+  "arguments": ["export.py", "--formats={formats}"],
+  "parameters": [{
+    "key": "formats",
+    "type": "multichoice",
+    "label": "导出格式",
+    "required": true,
+    "options": ["PDF", "SVG", "PNG"],
+    "default": ["PDF"]
+  }]
+}
+```
+
+### 运行中控制
+
+在命令中声明 `"control": true`，可以用短命令向后台任务发出取消等请求。同一工具一次只执行一条控制命令。工作台限制控制进程运行 15 秒，标准输出和错误输出各限 1 MiB。普通前台命令或后台启动器本身尚未退出时需稍后再试。
+
+跟踪中，工作台设置 `ORCHESTRATE_TARGET_RUN_ID` 为当前后台运行标识。工具应核对它再提交控制请求。控制命令输出追加到原记录，退出后刷新状态，原任务仍需回传最终结果及原来的两个标识。无本地跟踪时也能执行控制命令，此变量为空，目标由工具核实。工作台不代替工具终止云端业务。
 
 ## 动态下拉
 
@@ -148,6 +177,7 @@ WSL 需已安装目标发行版及工具依赖。SSH 需本机 OpenSSH 和可用
 | 上述六个字段 | 必填；schema 固定，tool_id 匹配声明 id；日期有效，updated_at 带时区。 |
 | `expires_at` | 可选带时区时间，不早于 updated_at；到期显示“已过期”，省略则不推断有效期。 |
 | `items` | 可选对象数组，每项包含字符串 name、result、summary，最多 500 项。 |
+| `cancelled` | 可选。主动取消整个后台任务时，写入 `"result":"failure","cancelled":true`。支持该字段的工作台显示“已取消”，旧版仍能结束跟踪。明细行可直接使用 `cancelled` 作为 result。 |
 | `last_command` | 可选业务操作标识。 |
 | `orchestrate_run` | 后台任务回传的对象，包含字符串 `run_id` 和 `command_id`，两者均取自本次进程环境。 |
 | 自定义字段 | 可用于 state_key/options_state_key，不放凭证；不自动获得产物、日志或心跳管理能力。 |
@@ -173,7 +203,7 @@ state["result"] = "success"
 
 自带结果弹窗的命令可以填写 `"self_popup": true`，例如内置定时关机的倒计时窗。若由工作台提醒，移除工具自身的结果弹窗并将 `self_popup` 设为 `false`。后台命令还需要设置 `"background": true` 并回传上面的运行标识。重新读取声明后，右键对应命令勾选“任务结束时提醒”。
 
-两个值均匹配后，`success`、`already` 表示成功，`failure`、`partial_success` 表示失败。等待超时显示“结果未确认”。重复刷新和迟到状态都不会为同一次运行再发提醒。完全退出客户端会结束此次跟踪，重启后不会补发通知。
+两个值均匹配后，`success`、`already` 表示成功，`failure` 表示失败或主动取消，`partial_success` 单独显示“部分成功”。等待超时显示“结果未确认”。重复刷新和迟到状态都不会为同一次运行再发提醒。完全退出客户端会结束此次跟踪，重启后不会补发通知。
 
 Orchestrate 在桌面右下角绘制任务提醒，主窗口最小化或收起到托盘时同样生效。弹窗仅显示应用图标、工具名、命令名和结果，不进入 Windows 通知中心。v1.2.0 起支持单击提醒正文打开对应工具。跳转使用运行时的工具标识和执行目标，无需添加声明字段。可在“设置 → 风格与布局”中预览。
 

@@ -206,7 +206,7 @@ bool ManifestParser::parse(const QByteArray &manifestData,
             }
         }
         for (const auto &key : {QStringLiteral("interactive"), QStringLiteral("high_risk"), QStringLiteral("enabled"),
-                                QStringLiteral("self_popup"), QStringLiteral("background")}) {
+                                QStringLiteral("self_popup"), QStringLiteral("background"), QStringLiteral("control")}) {
             if (commandObject.contains(key) && !commandObject.value(key).isBool()) {
                 return fail(QStringLiteral("命令“%1”的 %2 必须是 JSON 布尔值。").arg(command.name, key));
             }
@@ -221,6 +221,10 @@ bool ManifestParser::parse(const QByteArray &manifestData,
         command.enabled = commandObject.value(QStringLiteral("enabled")).toBool(true);
         command.selfPopup = commandObject.value(QStringLiteral("self_popup")).toBool(false);
         command.background = commandObject.value(QStringLiteral("background")).toBool(false);
+        command.control = commandObject.value(QStringLiteral("control")).toBool(false);
+        if (command.control && (command.background || command.interactive)) {
+            return fail(QStringLiteral("控制命令“%1”不能使用后台或外部终端。").arg(command.name));
+        }
         if (command.background && command.interactive) {
             return fail(QStringLiteral("命令“%1”不能同时设置 background=true 和 interactive=true。").arg(command.name));
         }

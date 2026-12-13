@@ -5,6 +5,7 @@
 #include "manifestparser.h"
 #include "toolstatereader.h"
 #include "optionssource.h"
+#include "processcapture.h"
 #include <QDateTime>
 #include <limits>
 
@@ -48,7 +49,56 @@ AutomationService::AutomationService(AppDatabase *database, QObject *parent)
 
 bool AutomationService::busy(int toolId) const
 {
-    return runCoordinator_->hasActiveRun(toolId) || !runningProcesses_.value(toolId).isNull();
+    return controlsInFlight_.contains(toolId) || runCoordinator_->hasActiveRun(toolId)
+        || !runningProcesses_.value(toolId).isNull();
+}
+
+bool AutomationService::canRun(int toolId, const AppDatabase::ToolCommand &command) const
+{
+    if (!command.control) return !busy(toolId);
+    if (command.background || command.interactive || controlsInFlight_.contains(toolId)
+        || !runningProcesses_.value(toolId).isNull()) return false;
+    return !runCoordinator_->hasActiveRun(toolId)
+        || runKinds_.value(activeRun(toolId).toString()) == RunKind::Background;
+}
+
+void AutomationService::runControl(AppDatabase::AutomationTool tool, const AppDatabase::ToolCommand &command,
+                                   const QStringList &arguments)
+{
+    const int toolId = tool.id;
+    const RunId target = activeRun(toolId);
+    tool.environment.insert(QStringLiteral("ORCHESTRATE_TARGET_RUN_ID"), target.toString());
+    auto *process = new QProcess;
+    CommandLaunch::configure(process, CommandLaunch::build(tool, command, arguments));
+    controlsInFlight_.insert(toolId);
+    // A control can outlive the background result. It never owns the main run or its timers.
+    if (!target.isValid()) {
+        RunRecord record;
+        record.title = command.name;
+        record.running = true;
+        record.status = QStringLiteral("运行中…");
+        runRecords_.insert(toolId, record);
+    }
+    appendRunOutput(toolId, QStringLiteral("\n› %1\n").arg(command.name));
+    emit runChanged(toolId, !target.isValid());
+    ProcessCapture::capture(this, process, [this, toolId, tool, command, target](
+            bool ok, const QByteArray &output, const QString &error) {
+        if (!target.isValid()) {
+            auto &record = runRecords_[toolId];
+            record.running = false;
+            record.failed = !ok;
+            record.status = ok ? QStringLiteral("已完成") : QStringLiteral("控制命令失败");
+        }
+        appendRunOutput(toolId, (ok ? QString::fromUtf8(output).trimmed() : error) + '\n');
+        controlsInFlight_.remove(toolId);
+        emit runChanged(toolId);
+        refreshStateForTool(toolId);
+        if (command.notificationEnabled && !command.selfPopup) {
+            emit desktopNotificationRequested({RunId::create(), toolId,
+                ok ? RunOutcomeKind::Succeeded : RunOutcomeKind::Failed,
+                tool.name, command.name, ToolIdentity::fromTool(tool).canonicalKey()});
+        }
+    }, command.name, 15000);
 }
 
 void AutomationService::invalidate(int toolId, bool forgetRun)
@@ -96,7 +146,7 @@ void AutomationService::readRegistration(const AppDatabase::AutomationTool &tool
 
 bool AutomationService::hasRunningCommands() const
 {
-    if (!activeRuns_.isEmpty()) return true;
+    if (!activeRuns_.isEmpty() || !controlsInFlight_.isEmpty()) return true;
     for (const auto &process : runningProcesses_) {
         if (process && process->state() != QProcess::NotRunning) return true;
     }
@@ -122,6 +172,7 @@ void AutomationService::handleRunConverged(const RunId &id, RunOutcomeKind outco
     auto &record = runRecords_[toolId];
     const bool wasAwaitingState = kind == RunKind::Background && record.running;
     record.running = false;
+    record.outcome = outcome;
     if (wasAwaitingState) {
         record.failed = outcome == RunOutcomeKind::Failed;
         record.indeterminate = outcome == RunOutcomeKind::Indeterminate;
@@ -129,6 +180,9 @@ void AutomationService::handleRunConverged(const RunId &id, RunOutcomeKind outco
             record.status = QStringLiteral("已完成 · %1")
                 .arg(QTime::currentTime().toString(QStringLiteral("HH:mm:ss")));
             appendRunOutput(toolId, QStringLiteral("已取得本次后台运行的最终结果：成功。\n"));
+        } else if (outcome == RunOutcomeKind::Cancelled || outcome == RunOutcomeKind::PartialSuccess) {
+            record.status = outcome == RunOutcomeKind::Cancelled ? QStringLiteral("已取消") : QStringLiteral("部分成功");
+            appendRunOutput(toolId, QStringLiteral("后台任务%1。\n").arg(record.status));
         } else if (outcome == RunOutcomeKind::Failed) {
             record.status = QStringLiteral("失败（后台任务最终结果）");
             appendRunOutput(toolId, QStringLiteral("已取得本次后台运行的最终结果：失败。\n"));
@@ -441,6 +495,7 @@ void AutomationService::run(const AppDatabase::AutomationTool &tool, AppDatabase
             && candidate.arguments == command.arguments && candidate.parameters == command.parameters
             && candidate.highRisk == command.highRisk && candidate.interactive == command.interactive
             && candidate.selfPopup == command.selfPopup && candidate.background == command.background
+            && candidate.control == command.control
             && candidate.backgroundTimeoutSeconds == command.backgroundTimeoutSeconds
             && candidate.enabled) {
             command = candidate;
@@ -456,7 +511,7 @@ void AutomationService::run(const AppDatabase::AutomationTool &tool, AppDatabase
         emit errorOccurred(QStringLiteral("工具或命令已更新，请重新打开表单确认后运行。"));
         return;
     }
-    if (runCoordinator_->hasActiveRun(toolId) || !runningProcesses_.value(toolId).isNull()) {
+    if (!canRun(toolId, command)) {
         emit errorOccurred(QStringLiteral("这个工具已有命令在运行，请等它结束后再试。"));
         return;
     }
@@ -474,6 +529,10 @@ void AutomationService::run(const AppDatabase::AutomationTool &tool, AppDatabase
         }
     }
 
+    if (command.control) {
+        runControl(current, command, arguments);
+        return;
+    }
     RunStart start;
     start.toolDatabaseId = toolId;
     start.command = {ToolIdentity::fromTool(current), command.stableKey};

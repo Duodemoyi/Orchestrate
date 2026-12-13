@@ -22,7 +22,7 @@ inline QJsonObject command(const AppDatabase::ToolCommand &c)
         {"name",c.name},{"description",c.description},{"executable",c.executable},
         {"arguments",QJsonArray::fromStringList(c.arguments)},{"parameters",c.parameters},
         {"interactive",c.interactive},{"high_risk",c.highRisk},{"enabled",c.enabled},
-        {"self_popup",c.selfPopup},{"background",c.background},
+        {"self_popup",c.selfPopup},{"background",c.background},{"control",c.control},
         {"background_timeout_seconds",c.backgroundTimeoutSeconds}};
 }
 inline QJsonObject tool(const AppDatabase::AutomationTool &t)
@@ -63,6 +63,7 @@ inline QString description(const AppDatabase::AutomationTool &t, const QList<App
             .arg(c.selfPopup ? QStringLiteral("是") : QStringLiteral("否"),
                  c.background ? QStringLiteral("是") : QStringLiteral("否"))
             .arg(c.backgroundTimeoutSeconds);
+        if (c.control) lines << QStringLiteral("控制命令，可在后台任务运行期间执行");
         if (!c.description.isEmpty()) lines << c.description;
         lines << CommandLine::join(QStringList{c.executable} + c.arguments);
         if (c.parameters.isEmpty()) lines << QStringLiteral("运行参数：无，直接运行");

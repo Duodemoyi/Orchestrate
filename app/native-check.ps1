@@ -24,6 +24,8 @@ try {
         }
         return
     }
+    Invoke-NativeCheck 'configurable-tools-test/ConfigurableToolsTest' @('multiChoiceRequiresExplicitValidTargets', 'multiChoiceDefaultsAndSnapshotRefresh')
+    Invoke-NativeCheck 'automation-contract-test/AutomationContractTest' @('controlDuringBackgroundDoesNotReplaceRun')
     Invoke-NativeCheck 'heading-text-test/HeadingTextTest' @('nativeCaptionRepaint')
     Invoke-NativeCheck 'heading-text-test/HeadingTextTest' @('themedTaskNotifications', 'notificationOpensItsOwnTool')
     Invoke-NativeCheck 'home-page-test/HomePageTest' @('optionalFirstRun', 'backupAndRestoreDialogs')

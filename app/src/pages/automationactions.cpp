@@ -505,12 +505,6 @@ void AutomationPage::runCommand(QListWidgetItem *item)
         return;
     }
     const int toolId = selectedToolId_;
-    if (service_->busy(toolId)) {
-        QMessageBox::information(this, QStringLiteral("命令正在运行"),
-                                 QStringLiteral("这个工具还有命令在运行，请等它结束后再运行其他命令。"));
-        return;
-    }
-
     AppDatabase::AutomationTool tool;
     if (!findTool(toolId, &tool)) {
         showError(QStringLiteral("找不到当前工具注册信息。"));
@@ -530,6 +524,13 @@ void AutomationPage::runCommand(QListWidgetItem *item)
         return;
     }
     if (!command.enabled || !service_->validateTarget(tool)) return;
+    if (!service_->canRun(toolId, command)) {
+        QMessageBox::information(this, QStringLiteral("命令正在运行"), command.control
+            ? QStringLiteral("启动器或其他命令尚未退出，请稍后再试。")
+            : QStringLiteral("这个工具还有命令在运行，请等它结束后再运行其他命令。"));
+        return;
+    }
+    const auto targetRun = service_->activeRun(toolId);
 
     QHash<QString, QString> values;
     if (!command.parameters.isEmpty()) {
@@ -550,5 +551,9 @@ void AutomationPage::runCommand(QListWidgetItem *item)
         return;
     }
 
+    if (command.control && service_->activeRun(toolId) != targetRun) {
+        showError(QStringLiteral("当前任务已变化，请重新确认要控制的任务。"));
+        return;
+    }
     service_->run(tool, command, values);
 }

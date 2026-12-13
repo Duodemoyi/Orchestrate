@@ -117,6 +117,111 @@ private slots:
         QVERIFY(!OptionsSource::parse("实例 A | NPU | stopped | key-1\nwrong\n",source,&options,&error));QVERIFY(options.isEmpty());
         source={{"format","lines"},{"empty_text","no accounts"}};QVERIFY(OptionsSource::parse("no accounts\n",source,&options,&error));QVERIFY(options.isEmpty());
     }
+    void multiChoiceRequiresExplicitValidTargets()
+    {
+        auto c = echo();
+        c.name = QStringLiteral("批量导出文档");
+        c.arguments = {"--targets={targets}"};
+        QJsonObject field{{"key","targets"}, {"type","multichoice"}, {"required",true},
+                          {"label",QStringLiteral("导出格式")},
+                          {"options_source",QJsonObject{{"kind","command"}, {"executable","fixture"},
+                                                       {"arguments",QJsonArray{}}}}};
+        c.description = QStringLiteral("将当前文档导出为选中的格式。");
+        c.parameters = {field};
+        QString error;
+        QVERIFY(CommandParameters::validate(c.name, c.parameters, c.arguments, &error));
+        field["default"] = "all";
+        QVERIFY(!CommandParameters::validate(c.name, {field}, c.arguments, &error));
+        QList<CommandForm::OptionsCallback> callbacks;
+        CommandForm form(c, {}, nullptr, true, [&](QObject *, const auto &, const auto &, auto done) {
+            callbacks << done;
+        });
+        form.show();
+        auto *list = form.findChild<QListWidget *>("parameter_targets");
+        auto *run = form.findChild<QPushButton *>("primaryButton");
+        QVERIFY(list && run);
+        QTRY_COMPARE(callbacks.size(), 1);
+        const QString key = QStringLiteral("文档 \"{id}\", 1");
+        callbacks[0](true, {{key,QStringLiteral("文字版"),{}},
+                            {"b",QStringLiteral("带插图的版本"),{}}}, {});
+        QCOMPARE(list->count(), 2);
+        QVERIFY(form.values()["targets"].isEmpty());
+        run->click();
+        QVERIFY(form.isVisible());
+        list->setCurrentRow(0);
+        QTest::keyClick(list, Qt::Key_Space);
+        list->item(1)->setCheckState(Qt::Checked);
+        const auto args = CommandArguments::expand(c.arguments, form.values());
+        QCOMPARE(args.size(), 1);
+        QCOMPARE(QJsonDocument::fromJson(args.first().mid(10).toUtf8()).array(), (QJsonArray{key, "b"}));
+        TestSupport::capture(form, "multi-choice");
+        auto refresh = [&] {
+            for (auto *button : form.findChildren<QPushButton *>())
+                if (button->text() == QStringLiteral("刷新选项")) button->click();
+        };
+        refresh();
+        QVERIFY(!run->isEnabled());
+        QTRY_COMPARE(callbacks.size(), 2);
+        callbacks[1](true, {{"b","B",{}}}, {});
+        QVERIFY(form.values()["targets"].isEmpty());
+        refresh();
+        QTRY_COMPARE(callbacks.size(), 3);
+        callbacks[2](false, {}, "offline");
+        QVERIFY(!run->isEnabled());
+        refresh();
+        QTRY_COMPARE(callbacks.size(), 4);
+        callbacks[3](true, {{"b","B",{}}}, {});
+        list->item(0)->setCheckState(Qt::Checked);
+        run->click();
+        QCOMPARE(form.result(), int(QDialog::Accepted));
+    }
+    void multiChoiceDefaultsAndSnapshotRefresh()
+    {
+        auto c = echo();
+        QJsonObject field{{"key","formats"}, {"type","multichoice"},
+                          {"options",QJsonArray{"pdf","svg","csv"}}, {"default",QJsonArray{"svg","pdf"}}};
+        c.parameters = {field};
+        CommandForm fixed(c, {});
+        QCOMPARE(fixed.values()["formats"], QStringLiteral(R"(["pdf","svg"])"));
+        field["default"] = QJsonArray{"pdf","pdf"};
+        QString error;
+        QVERIFY(!CommandParameters::validate(c.name, {field}, {}, &error));
+
+        field["default"] = QJsonArray{"pdf","missing"};
+        QVERIFY(!CommandParameters::validate(c.name, {field}, {}, &error));
+        field.remove("options");
+        field["options_state_key"] = "formats";
+        field["state_key"] = "saved";
+        field["default"] = QJsonArray{"pdf"};
+        c.parameters = {field};
+        const QJsonObject pdf{{"value","pdf"},{"label","PDF"}};
+        const QJsonObject svg{{"value","svg"},{"label","SVG"}};
+        QJsonObject state{{"formats",QJsonArray{pdf,svg}}, {"saved",QJsonArray{"svg"}}};
+        int reads = 0;
+        CommandForm form(c, [&](QObject *, CommandForm::StateCallback done) {
+            ++reads;
+            done(true, state, {});
+        });
+        form.show();
+        QTRY_COMPARE(reads, 1);
+        QCOMPARE(form.values()["formats"], QStringLiteral(R"(["svg"])"));
+        auto *list = form.findChild<QListWidget *>("parameter_formats");
+        auto *refresh = form.findChild<QPushButton *>("commandStateRefresh");
+        QVERIFY(list && refresh);
+        list->item(0)->setCheckState(Qt::Checked);
+        state["formats"] = QJsonArray{svg,pdf};
+        refresh->click();
+        QCOMPARE(form.values()["formats"], QStringLiteral(R"(["svg","pdf"])"));
+        state["formats"] = QJsonArray{pdf};
+        refresh->click();
+        QVERIFY(form.values()["formats"].isEmpty());
+        QCOMPARE(list->item(0)->checkState(), Qt::Unchecked);
+        state["formats"] = QJsonArray{pdf,pdf};
+        refresh->click();
+        QVERIFY(!list->isEnabled());
+        QVERIFY(!form.findChild<QPushButton *>("primaryButton")->isEnabled());
+    }
+
     void dependenciesRejectCyclesAndStaleResults(){
         auto c=echo();
         c.parameters={QJsonObject{{"key","account"},{"label",QStringLiteral("账号")},{"type","choice"},{"required",true},{"options",QJsonArray{"alpha","beta"}}},

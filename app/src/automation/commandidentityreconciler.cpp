@@ -52,7 +52,7 @@ QString executionDigest(const ToolCommand &command)
     for (const auto &parameter : command.parameters) parameters.append(executionParameter(parameter));
     // QJson provides deterministic, unambiguous encoding for ordered arguments
     // and canonical execution parameters. Display text and self_popup are absent.
-    const QJsonArray semantics {
+    QJsonArray semantics {
         QStringLiteral("orchestrate-command-execution/v2"),
         command.executable,
         QJsonArray::fromStringList(command.arguments),
@@ -63,6 +63,7 @@ QString executionDigest(const ToolCommand &command)
         command.background,
         command.background ? command.backgroundTimeoutSeconds : 0
     };
+    if (command.control) semantics.append(QStringLiteral("control"));
     return QString::fromLatin1(QCryptographicHash::hash(
         QJsonDocument(semantics).toJson(QJsonDocument::Compact), QCryptographicHash::Sha256).toHex());
 }

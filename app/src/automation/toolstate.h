@@ -80,6 +80,9 @@ inline bool expired(const QJsonObject &state, const QDateTime &now = QDateTime::
 
 inline QString displayResult(const QJsonObject &state)
 {
-    return expired(state) ? QStringLiteral("expired") : state.value(QStringLiteral("result")).toString();
+    if (expired(state)) return QStringLiteral("expired");
+    const auto result = state.value(QStringLiteral("result")).toString();
+    return result == QStringLiteral("failure") && state.value(QStringLiteral("cancelled")).toBool()
+        ? QStringLiteral("cancelled") : result;
 }
 }

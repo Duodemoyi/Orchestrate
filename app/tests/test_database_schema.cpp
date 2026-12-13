@@ -396,14 +396,28 @@ int main(int argc, char **argv)
         }
         output << "PASS schema 11 migration failure rollback and retry" << Qt::endl;
 
-        sql(path, {QStringLiteral("PRAGMA user_version = 13")});
+        sql(path, {QStringLiteral("ALTER TABLE tool_commands DROP COLUMN control"),
+                   QStringLiteral("PRAGMA user_version = 12")});
+        {
+            AppDatabase database;
+            require(database.open(&error), error);
+            const auto commands = database.toolCommands(42, &error);
+            require(!commands.isEmpty() && !commands.last().control, QStringLiteral("Legacy command became a control"));
+        }
+        const auto old = backups.entryList({QStringLiteral("schema-12-*.sqlite3")}, QDir::Files);
+        require(old.size() == 1 && scalar(backups.filePath(old.first()), QStringLiteral("PRAGMA user_version")) == 12
+                && scalar(backups.filePath(old.first()), QStringLiteral("SELECT count(*) FROM pragma_table_info('tool_commands') WHERE name='control'")) == 0,
+                QStringLiteral("Missing original schema 12 snapshot"));
+        output << "PASS schema 12 -> 13 preserves ordinary commands and original schema" << Qt::endl;
+
+        sql(path, {QStringLiteral("PRAGMA user_version = 14")});
         {
             AppDatabase database;
             error.clear();
             require(!database.open(&error) && !error.isEmpty(), QStringLiteral("Future schema must be rejected"));
         }
-        require(scalar(path, QStringLiteral("PRAGMA user_version")) == 13, QStringLiteral("Future schema was modified"));
-        output << "PASS future schema 13 rejection" << Qt::endl;
+        require(scalar(path, QStringLiteral("PRAGMA user_version")) == 14, QStringLiteral("Future schema was modified"));
+        output << "PASS future schema 14 rejection" << Qt::endl;
 
         require(QFile::remove(path), QStringLiteral("Cannot reset database"));
         sql(path, {QStringLiteral("CREATE TABLE project_work_records (id INTEGER PRIMARY KEY)"), QStringLiteral("PRAGMA user_version = 0")});

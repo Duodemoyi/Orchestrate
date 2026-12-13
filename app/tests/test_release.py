@@ -13,7 +13,7 @@ import zipfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import release
 
-TAG = "v1.2.2"
+TAG = "v1.3.0"
 SHA = "a" * 40
 NAME = f"Orchestrate-{TAG}-windows-x64.zip"
 FILES = {NAME + ".sha256": (10, "0" * 64), NAME: (120, "1" * 64)}

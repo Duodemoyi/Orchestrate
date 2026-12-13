@@ -23,6 +23,7 @@ QString parameterTypeName(const QJsonObject &definition)
     if (type == QStringLiteral("string")) return QStringLiteral("文本");
     if (type == QStringLiteral("integer")) return QStringLiteral("整数");
     if (type == QStringLiteral("time")) return QStringLiteral("时间");
+    if (type == QStringLiteral("multichoice")) return QStringLiteral("多选");
     if (type == QStringLiteral("choice")) return QStringLiteral("选项");
     if (type == QStringLiteral("boolean")) return QStringLiteral("布尔值");
     if (type == QStringLiteral("readonly")) return QStringLiteral("只读");
@@ -66,6 +67,7 @@ QString toolTip(const AppDatabase::ToolCommand &command)
     }
 
     QStringList hints;
+    if (command.control) hints << QStringLiteral("后台任务运行期间可用");
     if (command.highRisk) hints << QStringLiteral("高风险命令");
     if (command.interactive) hints << QStringLiteral("外部终端");
     if (command.background) {

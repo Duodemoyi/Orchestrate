@@ -16,7 +16,7 @@ class WorkspaceRepository;
 class AppDatabase
 {
 public:
-    static constexpr int CurrentSchemaVersion = 12;
+    static constexpr int CurrentSchemaVersion = 13;
 
     struct ClipboardTab {
         int id = 0;
@@ -133,6 +133,7 @@ public:
         bool background = false;
         int backgroundTimeoutSeconds = 900;
         bool notificationEnabled = false;
+        bool control = false;
     };
 
     AppDatabase() = default;

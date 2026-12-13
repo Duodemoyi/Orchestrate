@@ -311,6 +311,13 @@ bool AppDatabase::open(QString *errorMessage)
             && images.exec("CREATE INDEX IF NOT EXISTS clipboard_image_refs ON clipboard_items(image_hash) WHERE image_hash IS NOT NULL");
         if (!migrated) setError(errorMessage, images);
     }
+    if (migrated && version < 13 && !database.record("tool_commands").contains("control")) {
+        QSqlQuery controls(database);
+        migrated = controls.exec(QStringLiteral(
+            "ALTER TABLE tool_commands ADD COLUMN control INTEGER NOT NULL DEFAULT 0 "
+            "CHECK(control IN (0,1))"));
+        if (!migrated) setError(errorMessage, controls);
+    }
     if (migrated) migrated = ensureWorkspaceSchema(database, errorMessage);
     if (migrated) migrated = ensureClipboardFingerprintIndex(database, errorMessage);
     if (!migrated || !setVersion.exec(QStringLiteral("PRAGMA user_version = %1").arg(CurrentSchemaVersion))) {

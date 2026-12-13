@@ -240,12 +240,20 @@ def verify_database(database_path, schema):
                 "background": "0",
                 "background_timeout_seconds": "900",
             }
+            if schema >= 13:
+                expected["control"] = "0"
             for name, default in expected.items():
-                assert name in command_columns, f"Missing schema 11 command column: {name}"
+                assert name in command_columns, f"Missing schema {schema} command column: {name}"
                 actual = command_columns[name][4]
                 assert actual is not None and actual.strip("()").strip("'\"") == default.strip("'"), (
                     f"Unexpected default for tool_commands.{name}: {actual}"
                 )
+            if schema >= 13:
+                assert command_columns["control"][3] == 1, "tool_commands.control must be NOT NULL"
+                assert database.execute(
+                    "SELECT COUNT(*) FROM tool_commands WHERE control NOT IN (0,1) "
+                    "OR (control=1 AND (background=1 OR interactive=1))"
+                ).fetchone()[0] == 0, "Invalid control command mode"
             preference_columns = {
                 row[1]: row for row in database.execute("PRAGMA table_info(command_notification_preferences)")
             }

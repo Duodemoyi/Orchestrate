@@ -566,12 +566,18 @@ private slots:
         UiMotion::instance().setPreference(UiMotion::Preference::Off);
         UiTheme::apply(*qApp, "mist", "standard");
         send(QStringLiteral("文档同步工具"), QStringLiteral("同步文档"), RunOutcomeKind::Failed);
+        send(exporter, QStringLiteral("批量导出"), RunOutcomeKind::PartialSuccess);
+        send(exporter, QStringLiteral("导出记录"), RunOutcomeKind::Cancelled);
         send(exporter, QStringLiteral("定时导出项目记录"), RunOutcomeKind::Indeterminate);
         send(QStringLiteral("工具").repeated(60), QStringLiteral("命令").repeated(80), RunOutcomeKind::TerminalOpened);
         QCOMPARE(popup(), notice.data());
         QCOMPARE(notice->windowOpacity(), 1.0);
         QVERIFY(!window->isVisible());
         capture("mist", QStringLiteral("失败"));
+        QTest::mouseClick(dismiss, Qt::LeftButton);
+        capture("partial", QStringLiteral("部分成功"));
+        QTest::mouseClick(dismiss, Qt::LeftButton);
+        capture("cancelled", QStringLiteral("已取消"));
         QTest::mouseClick(dismiss, Qt::LeftButton);
         UiTheme::setInstalledThemes({TestSkinFixture::theme()});
         UiTheme::apply(*qApp, TestSkinFixture::Id, "standard");

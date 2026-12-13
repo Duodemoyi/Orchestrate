@@ -52,6 +52,8 @@ QColor resultInk(RunOutcomeKind outcome)
     switch (outcome) {
     case RunOutcomeKind::Succeeded: return UiTheme::Success;
     case RunOutcomeKind::Failed: return UiTheme::Danger;
+    case RunOutcomeKind::Cancelled: return UiTheme::Muted;
+    case RunOutcomeKind::PartialSuccess: return UiTheme::Warning;
     case RunOutcomeKind::Indeterminate: return UiTheme::Warning;
     case RunOutcomeKind::TerminalOpened: return UiTheme::Accent;
     }
@@ -72,7 +74,9 @@ void paintResultSymbol(QPainter &p, QPointF center, RunOutcomeKind outcome, cons
         p.drawEllipse(QPointF(), 8, 8);
         if (outcome == RunOutcomeKind::Succeeded) {
             p.drawPolyline(QPolygonF{{-4, 0}, {-1, 3}, {4, -3}});
-        } else if (outcome == RunOutcomeKind::Failed) {
+        } else if (outcome == RunOutcomeKind::Cancelled) {
+            p.drawLine(-3, 0, 3, 0);
+        } else if (outcome == RunOutcomeKind::Failed || outcome == RunOutcomeKind::PartialSuccess) {
             p.drawLine(0, -4, 0, 1);
             p.drawPoint(0, 4);
         } else {
@@ -327,6 +331,8 @@ QString DesktopNotificationService::resultPhrase(RunOutcomeKind outcome)
     switch (outcome) {
     case RunOutcomeKind::Succeeded: return QStringLiteral("成功");
     case RunOutcomeKind::Failed: return QStringLiteral("失败");
+    case RunOutcomeKind::Cancelled: return QStringLiteral("已取消");
+    case RunOutcomeKind::PartialSuccess: return QStringLiteral("部分成功");
     case RunOutcomeKind::TerminalOpened: return QStringLiteral("已打开终端");
     case RunOutcomeKind::Indeterminate: return QStringLiteral("结果未确认");
     }

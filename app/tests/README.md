@@ -19,8 +19,8 @@
 | --- | --- | --- |
 | 数据 | `builtin_identity`、`database_migration`、`database_schema` | 旧库优先级、升级前快照、旧字段与身份保留、重开不重复迁移 |
 | 完整备份 | `workspace_backup` | 打开中的 WAL 数据库、图片和状态往返、非法路径、损坏与取消、版本不匹配、替换后重开失败回退、从损坏数据库恢复并重启到主页 |
-| 声明与配置 | `manifest_parser`、`configurable_tools`、`command_identity`、`adapter_example` | 三类目标、中文与空格路径、动态选项过期、重读失败回滚、匿名命令匹配和提醒继承 |
-| 运行和内置工具 | `automation_contract`、`run_coordinator`、`builtin_acceptance`、`tool_copy` | 关闭时取消在途读取，处理超时、错误归属和迟到回传，工具同步不覆盖状态 |
+| 声明与配置 | `manifest_parser`、`configurable_tools`、`command_identity`、`adapter_example` | 三类目标、中文与空格路径、动态单选和多选过期、重读失败回滚、匿名命令匹配和提醒继承 |
+| 运行和内置工具 | `automation_contract`、`run_coordinator`、`builtin_acceptance`、`tool_copy` | 关闭时取消在途读取，处理控制命令、主动取消、部分成功、超时、错误归属和迟到回传，工具同步不覆盖状态 |
 | 编辑器 | `markdown_edit`、`math_preview`、`heading_text` | 公式 `A^\top A` 和未知命令回退、原文复制、图片清理与着色、真实保存后销毁重开、树折叠与无障碍节点映射 |
 | 导航和 Git | `workspace_navigation`、`git_history` | 草稿与撤销、分离收回、主题切换与写入失败、只读差异、分页和取消 |
 | 剪贴板 | `clipboard` | 去重和编辑保护、批量回滚、宽窄布局、超长单行、快捷浮窗及 OCR |
@@ -51,6 +51,8 @@
 常规 CTest 中的 `heading_text` 和 `startup_splash` 使用离屏平台。可以在独立 Windows 桌面用同一套测试程序补测标题栏重绘、开场键盘焦点与托盘恢复。请按顺序运行，避免与正在使用相同数据目录的套件并发。
 
 ```powershell
+./app/build-qt/tests/configurable-tools-test/ConfigurableToolsTest.exe -platform windows multiChoiceRequiresExplicitValidTargets multiChoiceDefaultsAndSnapshotRefresh
+./app/build-qt/tests/automation-contract-test/AutomationContractTest.exe -platform windows controlDuringBackgroundDoesNotReplaceRun
 ./app/build-qt/tests/heading-text-test/HeadingTextTest.exe -platform windows nativeCaptionRepaint
 ./app/build-qt/tests/heading-text-test/HeadingTextTest.exe -platform windows themedTaskNotifications notificationOpensItsOwnTool
 ./app/build-qt/tests/home-page-test/HomePageTest.exe -platform windows optionalFirstRun backupAndRestoreDialogs
@@ -65,4 +67,4 @@
 - **发布**　`python app/tests/test_release.py` 使用模拟服务验证标签冲突、重复发布、断点续传、摘要错误与下载校验，不读凭据或写远端。`./app/native-check.ps1` 在独立 Windows 桌面串行执行前述原生检查。
 - **联网**　可设置 `ORCHESTRATE_TEST_LIVE_SKINS=1` 运行 `ThemeRenderingTest atomGitThemes`。发布后用 `ReleaseInfoTest --live-check --expect-tag <标签>` 验证正式版接口。
 - **托盘开销**　在同一隔离环境对比预热后、打开多页、收起及显式关闭页面后的 CPU、私有内存、句柄和子进程。关注持续增长、隐藏后空转和进程残留，短时采样不能代替长期运行。
-- **升级与回退**　分别用新装和 schema 10、11 副本演练。检查迁移至 12、重启读回、快照、图片、工具状态和偏好。模拟新版启动失败和计划任务恢复失败，确认保留恢复材料。手动回退用配套程序和数据整套恢复。
+- **升级与回退**　分别用新装和 schema 10、11、12 副本演练。检查迁移至 13、重启读回、快照、图片、工具状态和偏好。模拟新版启动失败和计划任务恢复失败，确认保留恢复材料。手动回退用配套程序和数据整套恢复。

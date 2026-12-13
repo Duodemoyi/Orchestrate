@@ -199,7 +199,7 @@ private slots:
         }
         harness.coordinator.observeState(10, state(current, id, QStringLiteral("partial_success")));
         QCOMPARE(harness.notifications.size(), 1);
-        QCOMPARE(harness.notifications.first().outcome, RunOutcomeKind::Failed);
+        QCOMPARE(harness.notifications.first().outcome, RunOutcomeKind::PartialSuccess);
         harness.coordinator.observeState(10, terminal);
         QCOMPARE(harness.notifications.size(), 1);
 

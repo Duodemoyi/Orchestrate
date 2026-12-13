@@ -10,7 +10,7 @@
 
 namespace CommandParameters {
 inline const QStringList types {QStringLiteral("string"), QStringLiteral("integer"),
-    QStringLiteral("time"), QStringLiteral("choice"), QStringLiteral("boolean"), QStringLiteral("readonly"),
+    QStringLiteral("time"), QStringLiteral("choice"), QStringLiteral("multichoice"), QStringLiteral("boolean"), QStringLiteral("readonly"),
     QStringLiteral("file"), QStringLiteral("directory"), QStringLiteral("number")};
 
 inline QStringList sourceDependencies(const QJsonObject &source)
@@ -138,8 +138,21 @@ inline bool validate(const QString &commandName, const QJsonArray &parameters,
         }
         const bool external = definition.contains(QStringLiteral("options_source"));
         const bool dynamic = definition.contains(QStringLiteral("options_state_key")) || external;
-        if (problem.isEmpty() && dynamic && parameterType != QStringLiteral("choice"))
-                problem = QStringLiteral("动态选项仅用于 choice 参数");
+        const bool multiple = parameterType == QStringLiteral("multichoice");
+        const bool choice = multiple || parameterType == QStringLiteral("choice");
+        if (problem.isEmpty() && dynamic && !choice)
+            problem = QStringLiteral("动态选项仅用于 choice 或 multichoice 参数");
+        if (problem.isEmpty() && multiple && definition.contains("default")) {
+            const auto defaults = definition.value("default");
+            QSet<QString> seen;
+            if (!defaults.isArray() || defaults.toArray().size() > 500)
+                problem = QStringLiteral("多选默认值须为最多 500 项的字符串数组");
+            for (const auto &item : defaults.toArray()) {
+                if (!item.isString() || item.toString().contains(QChar::Null) || seen.contains(item.toString()))
+                    problem = QStringLiteral("多选默认值须为不含 NUL 的不重复字符串");
+                seen.insert(item.toString());
+            }
+        }
         if (problem.isEmpty() && external) {
             const auto source = definition.value("options_source").toObject();
             const QString kind = source.value("kind").toString(), format = source.value("format").toString("json");
@@ -151,13 +164,23 @@ inline bool validate(const QString &commandName, const QJsonArray &parameters,
             else if (format == "delimited" && (source.value("delimiter").toString().isEmpty() || source.value("value_column").toInt(1) < 1 || source.value("label_column").toInt(1) < 1)) problem = QStringLiteral("请配置分隔符与从 1 开始的列号");
             for (const auto &arg : source.value("arguments").toArray()) if (!arg.isString() || arg.toString().contains(QChar::Null)) problem = QStringLiteral("查询参数须为不含 NUL 的字符串");
         }
-        if (problem.isEmpty() && parameterType == QStringLiteral("choice")) {
+        if (problem.isEmpty() && choice) {
             if (dynamic && definition.contains(QStringLiteral("options")))
                 problem = QStringLiteral("options 与 options_state_key 不能同时提供");
             else if (!dynamic) {
                 QList<Option> options;
-                if (readOptions(definition.value(QStringLiteral("options")), false, &options, &problem) && options.isEmpty())
-                    problem = QStringLiteral("静态 choice 必须提供非空 options");
+                if (readOptions(definition.value(QStringLiteral("options")), false, &options, &problem)) {
+                    if (options.isEmpty()) problem = QStringLiteral("静态选项必须提供非空 options");
+                    else if (multiple) {
+                        QSet<QString> available;
+                        for (const auto &option : options) available.insert(option.value);
+                        for (const auto &item : definition.value("default").toArray())
+                            if (!available.contains(item.toString())) {
+                                problem = QStringLiteral("多选默认值必须出现在 options 中");
+                                break;
+                            }
+                    }
+                }
             }
         }
         if (problem.isEmpty() && parameterType == QStringLiteral("readonly")) {

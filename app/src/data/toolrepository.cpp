@@ -463,7 +463,7 @@ QList<AppDatabase::ToolCommand> ToolRepository::toolCommands(int toolId, QString
     query.prepare(QStringLiteral(
         "SELECT c.id, c.tool_id, c.name, c.description, c.executable, c.arguments, c.parameters, "
         "c.interactive, c.high_risk, c.arguments_json, c.enabled, c.stable_key, c.self_popup, "
-        "c.background, c.background_timeout_seconds, COALESCE(p.enabled, 0) "
+        "c.background, c.background_timeout_seconds, COALESCE(p.enabled, 0), c.control "
         "FROM tool_commands c JOIN automation_tools t ON t.id = c.tool_id "
         "LEFT JOIN command_notification_preferences p ON p.tool_id = c.tool_id AND p.command_key = c.stable_key "
         "AND p.tool_external_id = t.external_id AND ")
@@ -501,6 +501,7 @@ QList<AppDatabase::ToolCommand> ToolRepository::toolCommands(int toolId, QString
         command.background = query.value(13).toBool();
         command.backgroundTimeoutSeconds = query.value(14).toInt();
         command.notificationEnabled = !command.selfPopup && query.value(15).toBool();
+        command.control = query.value(16).toBool();
         result.append(command);
     }
     return result;
@@ -517,9 +518,9 @@ bool ToolRepository::insertToolCommand(const ToolCommand &command, int *commandI
     query.prepare(QStringLiteral(
         "INSERT INTO tool_commands(tool_id, name, description, executable, arguments, parameters, "
         "interactive, high_risk, arguments_json, enabled, id, position, stable_key, self_popup, "
-        "background, background_timeout_seconds) "
+        "background, background_timeout_seconds, control) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?,0), "
-        "(SELECT COALESCE(MAX(position),-1)+1 FROM tool_commands WHERE tool_id = ?), ?, ?, ?, ?)"));
+        "(SELECT COALESCE(MAX(position),-1)+1 FROM tool_commands WHERE tool_id = ?), ?, ?, ?, ?, ?)"));
     query.addBindValue(command.toolId);
     query.addBindValue(text(command.name));
     query.addBindValue(text(command.description));
@@ -539,6 +540,7 @@ bool ToolRepository::insertToolCommand(const ToolCommand &command, int *commandI
     query.addBindValue(command.selfPopup ? 1 : 0);
     query.addBindValue(command.background ? 1 : 0);
     query.addBindValue(command.backgroundTimeoutSeconds);
+    query.addBindValue(command.control ? 1 : 0);
     if (!query.exec()) {
         setError(errorMessage, query);
         return false;

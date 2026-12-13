@@ -106,7 +106,7 @@ QString inspectDatabase(const QString &path, const QString &root, const std::ato
         if (!db.open()) return db.lastError().text();
         QSqlQuery query(db);
         if (!query.exec("PRAGMA user_version") || !query.next()
-            || (query.value(0).toInt() != AppDatabase::CurrentSchemaVersion && query.value(0).toInt() != 11))
+            || query.value(0).toInt() < 11 || query.value(0).toInt() > AppDatabase::CurrentSchemaVersion)
             return QStringLiteral("数据库版本不匹配，请使用与备份配套的程序。");
         const int schema = query.value(0).toInt();
         query.finish();

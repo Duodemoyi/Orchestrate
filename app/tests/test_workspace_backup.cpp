@@ -64,6 +64,27 @@ private slots:
         QVERIFY(query.exec("UPDATE app_settings SET value='later' WHERE key='test.name'"));
     }
 
+    void previousSchemaCanStillBeRestored()
+    {
+        const QDir previous(work.filePath("previous-schema"));
+        const auto path = previous.filePath("data/orchestrate.sqlite3");
+        QVERIFY(previous.mkpath("data"));
+        QVERIFY(QFile::copy(dbPath, path));
+        {
+            auto db = QSqlDatabase::addDatabase("QSQLITE", "previous");
+            db.setDatabaseName(path);
+            QVERIFY(db.open());
+            QSqlQuery query(db);
+            QVERIFY(query.exec("ALTER TABLE tool_commands DROP COLUMN control"));
+            QVERIFY(query.exec("PRAGMA user_version=12"));
+        }
+        QSqlDatabase::removeDatabase("previous");
+        const auto oldBackup = work.filePath("previous.orbk");
+        WorkspaceBackup backup(previous);
+        QVERIFY(backup.create(oldBackup).isEmpty());
+        QVERIFY(backup.prepare(oldBackup).isEmpty());
+    }
+
     void rejectInvalid()
     {
         WorkspaceBackup backup(root);

@@ -92,6 +92,7 @@ QString resultLabel(const QString &result)
         return QStringLiteral("已处理");
     }
     if (result == QStringLiteral("failure")) return QStringLiteral("失败");
+    if (result == QStringLiteral("cancelled")) return QStringLiteral("已取消");
     if (result == QStringLiteral("skipped")) return QStringLiteral("跳过");
     if (result == QStringLiteral("disabled")) return QStringLiteral("已停用");
     if (result == QStringLiteral("running")) return QStringLiteral("运行中");
@@ -114,7 +115,8 @@ StatusAppearance statusAppearance(const QString &result)
         return {"badgeError", UiTheme::Danger};
     if (result == QStringLiteral("running") || result == QStringLiteral("loading"))
         return {"badgeActive", UiTheme::Accent};
-    if (result == QStringLiteral("none") || result == QStringLiteral("disabled") || result == QStringLiteral("skipped"))
+    if (result == QStringLiteral("none") || result == QStringLiteral("disabled") || result == QStringLiteral("skipped")
+        || result == QStringLiteral("cancelled"))
         return {"badgeMuted", UiTheme::Muted};
     return {"badgeWarning", UiTheme::Warning};
 }
@@ -1023,6 +1025,8 @@ void AutomationPage::renderRunRecord()
         + (record.outputTruncated ? QStringLiteral("（仅保留最近 256 Ki 字符）") : QString()));
     runStatus_->setText(record.status);
     UiTheme::setRole(runStatus_, record.running || record.indeterminate ? "accent"
+        : record.outcome == RunOutcomeKind::Cancelled ? "muted"
+        : record.outcome == RunOutcomeKind::PartialSuccess ? "warning"
         : record.failed ? "error" : "success");
     const qint64 start = record.outputOffset;
     const qint64 end = start + record.output.size();

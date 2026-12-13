@@ -227,8 +227,12 @@ void RunCoordinator::observeState(int toolDatabaseId, const QJsonObject &state)
         if (result == QStringLiteral("success") || result == QStringLiteral("already")) {
             outcome = RunOutcomeKind::Succeeded;
             converged = true;
-        } else if (result == QStringLiteral("failure") || result == QStringLiteral("partial_success")) {
-            outcome = RunOutcomeKind::Failed;
+        } else if (result == QStringLiteral("partial_success")) {
+            outcome = RunOutcomeKind::PartialSuccess;
+            converged = true;
+        } else if (result == QStringLiteral("failure")) {
+            outcome = state.value(QStringLiteral("cancelled")).toBool()
+                ? RunOutcomeKind::Cancelled : RunOutcomeKind::Failed;
             converged = true;
         }
     }

@@ -35,6 +35,8 @@ enum class RunKind {
 enum class RunOutcomeKind {
     Succeeded,
     Failed,
+    Cancelled,
+    PartialSuccess,
     TerminalOpened,
     Indeterminate
 };

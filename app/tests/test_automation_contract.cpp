@@ -1592,6 +1592,79 @@ p = pathlib.Path(sys.argv[1])
         QVERIFY(!database_.toolCommands(tool.id).first().notificationEnabled);
     }
 
+    void controlDuringBackgroundDoesNotReplaceRun()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QJsonObject control{{"id", "cancel"}, {"control", true}, {"name", "Cancel"},
+                            {"executable", QCoreApplication::applicationFilePath()},
+                            {"arguments", QJsonArray{"--helper-control"}}};
+        ManifestParser::Manifest manifest;
+        QString error;
+        auto parse = [&] {
+            QJsonObject data{{"schema", "orchestrate-tool/v1"}, {"id", "control-fixture"},
+                             {"name", "Controls"}, {"target_type", "windows-local"},
+                             {"state_path", "state.json"}, {"commands", QJsonArray{control}}};
+            return ManifestParser::parse(QJsonDocument(data).toJson(), directory.filePath("tool.json"), {},
+                                         &manifest, &error);
+        };
+        QVERIFY2(parse(), qPrintable(error));
+        auto task = manifest.commands.first();
+        task.control = false;
+        task.background = true;
+        task.declarationId = "work";
+        task.name = "Work";
+        task.arguments = {"--helper-success"};
+        auto tool = manifest.tool;
+        auto rejected = manifest.commands.first();
+        rejected.name = "Rejected";
+        rejected.declarationId = "rejected";
+        rejected.arguments = {"--helper-exit-7"};
+        QVERIFY(database_.saveAutomationTool(tool, {task, manifest.commands.first(), rejected}, &tool.id));
+        const auto cleanup = qScopeGuard([&] { database_.deleteAutomationTool(tool.id); });
+        const auto commands = database_.toolCommands(tool.id);
+        QCOMPARE(commands.size(), 3);
+        QVERIFY(commands.at(1).control && commands.last().control);
+        for (const QString key : {"interactive", "background"}) {
+            control[key] = true;
+            QVERIFY(!parse());
+            control.remove(key);
+        }
+        control["control"] = "true";
+        QVERIFY(!parse());
+        AutomationPage page(&database_);
+        page.loadAll(tool.id);
+        auto *service = page.service_;
+        page.runCommand(page.commandList_->item(0));
+        const RunId first = service->activeRuns_.value(tool.id);
+        QVERIFY(first.isValid());
+        QTRY_VERIFY_WITH_TIMEOUT(!service->runningProcesses_.contains(tool.id), 5000);
+        QVERIFY(!service->canRun(tool.id, commands.first()));
+        QVERIFY(service->canRun(tool.id, commands.last()));
+        page.runCommand(page.commandList_->item(2));
+        QTRY_VERIFY_WITH_TIMEOUT(service->canRun(tool.id, commands.at(1)), 5000);
+        QVERIFY(service->records().value(tool.id).output.contains(QStringLiteral("退出码 7")));
+        QVERIFY(service->records().value(tool.id).running);
+        QCOMPARE(service->activeRun(tool.id), first);
+        page.runCommand(page.commandList_->item(1));
+        QVERIFY(!service->canRun(tool.id, commands.last()));
+        QTRY_VERIFY_WITH_TIMEOUT(service->canRun(tool.id, commands.last()), 5000);
+        QCOMPARE(service->activeRuns_.value(tool.id), first);
+        QCOMPARE(service->records().value(tool.id).title, task.name);
+        QVERIFY(service->records().value(tool.id).output.contains("controlled " + first.toString()));
+        QVERIFY(service->records().value(tool.id).running);
+        auto state = validState(tool.externalId);
+        state["orchestrate_run"] = QJsonObject{{"run_id", first.toString()}, {"command_id", commands.first().stableKey}};
+        state["result"] = "failure";
+        state["cancelled"] = true;
+        QVERIFY(writeFile(tool.statePath, QJsonDocument(state).toJson()));
+        service->refreshStateForTool(tool.id);
+        QTRY_VERIFY_WITH_TIMEOUT(!service->busy(tool.id), 6000);
+        QVERIFY(!service->records().value(tool.id).failed);
+        QCOMPARE(service->records().value(tool.id).status, QStringLiteral("已取消"));
+        QCOMPARE(ToolState::displayResult(state), QStringLiteral("cancelled"));
+    }
+
     void backgroundPageUsesMatchingStateAndStopsAtDestruction()
     {
         QTemporaryDir directory;
@@ -2548,7 +2621,9 @@ int main(int argc, char **argv)
         QFile output;
         if (!output.open(stdout, QIODevice::WriteOnly)) return 3;
         const QString mode = app.arguments().at(1);
-        if (mode == "--helper-arguments") {
+        if (mode == "--helper-control") {
+            output.write("controlled " + qgetenv("ORCHESTRATE_TARGET_RUN_ID"));
+        } else if (mode == "--helper-arguments") {
             output.write(QJsonDocument(QJsonArray::fromStringList(app.arguments().mid(2))).toJson(QJsonDocument::Compact));
         } else if (mode == "--helper-state" || mode == "--helper-other-state" || mode == "--helper-state-for") {
             if (mode == "--helper-state-for" && app.arguments().size() > 3) {

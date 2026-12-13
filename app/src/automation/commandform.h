@@ -11,6 +11,8 @@
 #include <QFormLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
+#include <QJsonDocument>
 #include <QPointer>
 #include <QPushButton>
 #include <QScrollArea>
@@ -108,19 +110,29 @@ public:
                     input.widget = time;
                 } else if (input.type == QStringLiteral("boolean")) {
                     input.widget = new QCheckBox(input.definition.value(QStringLiteral("text")).toString(), content);
-                } else if (input.type == QStringLiteral("choice")) {
-                    auto *combo = new QComboBox(content);
-                    combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-                    combo->setMinimumContentsLength(18);
-                    combo->setPlaceholderText(input.dynamic ? QStringLiteral("正在读取选项…") : QStringLiteral("请选择…"));
-                    combo->setEnabled(!input.dynamic);
-                    input.widget = combo;
+                } else if (input.isChoice()) {
+                    if (input.multiple()) {
+                        auto *list = new QListWidget(content);
+                        list->setSelectionMode(QAbstractItemView::NoSelection);
+                        list->setMinimumHeight(135);
+                        list->setMaximumHeight(210);
+                        list->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+                        input.widget = list;
+                        setMinimumWidth(560);
+                    } else {
+                        auto *combo = new QComboBox(content);
+                        combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+                        combo->setMinimumContentsLength(18);
+                        combo->setPlaceholderText(input.dynamic ? QStringLiteral("正在读取选项…") : QStringLiteral("请选择…"));
+                        input.widget = combo;
+                    }
+                    input.widget->setEnabled(!input.dynamic && input.source.isEmpty());
                     input.hint = textLabel({}, QStringLiteral("choiceHint_") + input.key);
                     input.hint->setProperty("formHint", true);
                     if (!input.dynamic && input.source.isEmpty()) {
                         CommandParameters::readOptions(input.definition.value(QStringLiteral("options")),
                             false, &input.options, &input.optionsError);
-                        populateChoice(input, CommandParameters::scalarText(initial),
+                        populateChoice(input, choiceValue(input, initial),
                                        !input.definition.contains(QStringLiteral("state_key")));
                     }
                 } else {
@@ -130,7 +142,7 @@ public:
                 }
                 input.widget->setObjectName(QStringLiteral("parameter_") + input.key);
                 input.widget->setAccessibleName(input.label);
-                if (input.type != QStringLiteral("choice")) setValue(input, initial);
+                if (!input.isChoice()) setValue(input, initial);
                 auto *field = new QWidget(content);
                 auto *column = new QVBoxLayout(field);
                 column->setContentsMargins(0, 0, 0, 0);
@@ -222,8 +234,8 @@ public:
             const auto edited = [this, i] {
                 auto &field = inputs_[i];
                 field.edited = true;
-                if (auto *combo = qobject_cast<QComboBox *>(field.widget)) {
-                    field.selection = combo->currentData().toString();
+                if (field.isChoice()) {
+                    field.selection = selection(field);
                     updateChoiceHint(field, {});
                 }
                 error_->hide();
@@ -234,10 +246,11 @@ public:
             else if (auto *spin = qobject_cast<QDoubleSpinBox *>(input.widget)) connect(spin, &QDoubleSpinBox::valueChanged, this, edited);
             else if (auto *time = qobject_cast<QTimeEdit *>(input.widget)) connect(time, &QTimeEdit::timeChanged, this, edited);
             else if (auto *check = qobject_cast<QCheckBox *>(input.widget)) connect(check, &QCheckBox::toggled, this, edited);
+            else if (auto *list = qobject_cast<QListWidget *>(input.widget)) connect(list, &QListWidget::itemChanged, this, edited);
             else if (auto *combo = qobject_cast<QComboBox *>(input.widget)) connect(combo, &QComboBox::currentIndexChanged, this, edited);
         }
         updateRunState();
-        resize(520, qMin(700, sizeHint().height()));
+        resize(qMax(520, minimumWidth()), qMin(700, sizeHint().height()));
         if (needsState_) QTimer::singleShot(0, this, [this] { refreshState(); });
         sourceTimer_ = new QTimer(this); sourceTimer_->setSingleShot(true); sourceTimer_->setInterval(200);
         connect(sourceTimer_, &QTimer::timeout, this, [this] { refreshSources(); });
@@ -253,7 +266,7 @@ public:
             if (auto *spin = qobject_cast<QSpinBox *>(input.widget)) value = QString::number(spin->value());
             else if (auto *spin = qobject_cast<QDoubleSpinBox *>(input.widget)) value = QString::number(spin->value(), 'g', 15);
             else if (auto *time = qobject_cast<QTimeEdit *>(input.widget)) value = time->time().toString(QStringLiteral("HH:mm"));
-            else if (auto *combo = qobject_cast<QComboBox *>(input.widget)) value = combo->currentData().toString();
+            else if (input.isChoice()) value = selection(input);
             else if (auto *check = qobject_cast<QCheckBox *>(input.widget)) value = check->isChecked()
                 ? input.definition.value(QStringLiteral("true_value")).toString(QStringLiteral("true"))
                 : input.definition.value(QStringLiteral("false_value")).toString(QStringLiteral("false"));
@@ -275,6 +288,8 @@ private:
         QPointer<QObject> sourceRequest;
         bool sourceReady = false, sourceLoading = false;
         quint64 generation = 0;
+        bool multiple() const { return type == QStringLiteral("multichoice"); }
+        bool isChoice() const { return multiple() || type == QStringLiteral("choice"); }
     };
 
     QLabel *textLabel(const QString &text, const QString &name)
@@ -309,10 +324,42 @@ private:
         else if (auto *edit = qobject_cast<QLineEdit *>(input.widget)) edit->setText(text);
     }
 
+    static QString choiceValue(const Input &input, const QJsonValue &value)
+    {
+        if (!input.multiple()) return CommandParameters::scalarText(value);
+        if (value.toArray().isEmpty()) return {};
+        return QString::fromUtf8(QJsonDocument(value.toArray()).toJson(QJsonDocument::Compact));
+    }
+
+    static QString selection(const Input &input)
+    {
+        if (!input.multiple()) return qobject_cast<QComboBox *>(input.widget)->currentData().toString();
+        const auto *list = qobject_cast<QListWidget *>(input.widget);
+        QJsonArray selected;
+        for (int i = 0; i < list->count(); ++i) {
+            const auto *item = list->item(i);
+            if (item->checkState() == Qt::Checked) selected.append(item->data(Qt::UserRole).toString());
+        }
+        return choiceValue(input, selected);
+    }
+
+    static void clearChoice(Input &input)
+    {
+        const QSignalBlocker blocker(input.widget);
+        if (auto *combo = qobject_cast<QComboBox *>(input.widget)) {
+            combo->clear();
+            combo->setPlaceholderText(QStringLiteral("等待加载选项…"));
+        } else qobject_cast<QListWidget *>(input.widget)->clear();
+        input.widget->setEnabled(false);
+    }
+
     static void updateChoiceHint(Input &input, const QString &message)
     {
         QString text = message;
-        if (text.isEmpty()) {
+        if (text.isEmpty() && input.multiple()) {
+            const auto count = QJsonDocument::fromJson(input.selection.toUtf8()).array().size();
+            text = QStringLiteral("已选 %1 / %2 项").arg(count).arg(input.options.size());
+        } else if (text.isEmpty()) {
             const auto *combo = qobject_cast<QComboBox *>(input.widget);
             for (const auto &option : input.options)
                 if (combo->currentIndex() >= 0 && option.value == combo->currentData().toString()) text = option.description;
@@ -323,6 +370,31 @@ private:
 
     static void populateChoice(Input &input, const QString &desired, bool legacyDefault = false)
     {
+        if (input.multiple()) {
+            auto *list = qobject_cast<QListWidget *>(input.widget);
+            const QSignalBlocker blocker(list);
+            list->clear();
+            QSet<QString> available, wanted;
+            for (const auto &option : input.options) available.insert(option.value);
+            const auto requested = QJsonDocument::fromJson(desired.toUtf8()).array();
+            for (const auto &value : requested)
+                if (value.isString() && available.contains(value.toString())) wanted.insert(value.toString());
+            const bool invalid = wanted.size() != requested.size();
+            if (invalid) wanted.clear();
+            for (const auto &option : input.options) {
+                auto *item = new QListWidgetItem(option.label, list);
+                item->setData(Qt::UserRole, option.value);
+                item->setToolTip(QStringLiteral("<qt>%1</qt>").arg(
+                    (option.description.isEmpty() ? option.label : option.description).toHtmlEscaped()));
+                item->setCheckState(wanted.contains(option.value) ? Qt::Checked : Qt::Unchecked);
+            }
+            input.selection = selection(input);
+            input.optionsLoaded = true;
+            list->setEnabled(!input.options.isEmpty());
+            updateChoiceHint(input, input.options.isEmpty() ? QStringLiteral("暂无可选项。")
+                : invalid ? QStringLiteral("选项已变化，请重新勾选。") : QString());
+            return;
+        }
         auto *combo = qobject_cast<QComboBox *>(input.widget);
         const QSignalBlocker blocker(combo);
         combo->clear();
@@ -380,10 +452,7 @@ private:
             for (auto &input : inputs_) {
                 if (input.type == QStringLiteral("readonly")) qobject_cast<QLabel *>(input.widget)->setText(QStringLiteral("读取失败"));
                 if (input.dynamic) {
-                    auto *combo = qobject_cast<QComboBox *>(input.widget);
-                    const QSignalBlocker blocker(combo);
-                    combo->clear();
-                    combo->setPlaceholderText(QStringLiteral("选项读取失败"));
+                    clearChoice(input);
                     updateChoiceHint(input, QStringLiteral("请重试读取选项。"));
                 }
             }
@@ -402,21 +471,17 @@ private:
                 const auto source = CommandParameters::stateValue(state, input.definition.value(QStringLiteral("options_state_key")).toString());
                 if (!CommandParameters::readOptions(source, true, &input.options, &input.optionsError)) {
                     invalidOptions = true;
-                    auto *combo = qobject_cast<QComboBox *>(input.widget);
-                    const QSignalBlocker blocker(combo);
-                    combo->clear();
-                    combo->setPlaceholderText(QStringLiteral("选项读取失败"));
-                    combo->setEnabled(false);
+                    clearChoice(input);
                     updateChoiceHint(input, input.optionsError);
                 } else {
                     const QString desired = input.optionsLoaded ? input.selection
-                        : CommandParameters::scalarText(CommandParameters::initialValue(input.definition, state, true));
+                        : choiceValue(input, CommandParameters::initialValue(input.definition, state, true));
                     populateChoice(input, desired);
                 }
             } else if (input.definition.contains(QStringLiteral("state_key")) && !input.edited) {
-                const auto initial = CommandParameters::initialValue(input.definition, state, input.type == QStringLiteral("choice"));
-                if (input.type == QStringLiteral("choice")) {
-                    if (!input.stateDefaultApplied) populateChoice(input, CommandParameters::scalarText(initial));
+                const auto initial = CommandParameters::initialValue(input.definition, state, input.isChoice());
+                if (input.isChoice()) {
+                    if (!input.stateDefaultApplied && input.source.isEmpty()) populateChoice(input, choiceValue(input, initial));
                     input.stateDefaultApplied = true;
                 } else setValue(input, initial);
             }
@@ -435,7 +500,7 @@ private:
     void updateRunState()
     {
         bool ready = !needsState_ || (stateReady_ && !loading_);
-        for (const auto &input : inputs_) if (input.type == QStringLiteral("choice"))
+        for (const auto &input : inputs_) if (input.isChoice())
             ready &= input.optionsError.isEmpty() && (!input.required || !input.options.isEmpty())
                 && (input.source.isEmpty() || (input.sourceReady && !input.sourceLoading));
         run_->setEnabled(ready);
@@ -463,7 +528,7 @@ private:
             QString problem;
             if (input.type == QStringLiteral("readonly")) continue;
             if (input.required && current.value(input.key).isEmpty()) problem = QStringLiteral("请%1“%2”。")
-                .arg(input.type == QStringLiteral("choice") ? QStringLiteral("选择") : QStringLiteral("填写"), input.label);
+                .arg(input.isChoice() ? QStringLiteral("选择") : QStringLiteral("填写"), input.label);
             if (input.type == QStringLiteral("choice")) {
                 bool found = false;
                 const auto *combo = qobject_cast<QComboBox *>(input.widget);
@@ -499,10 +564,10 @@ private:
                 for (auto *process : input.sourceRequest->findChildren<QProcess *>()) process->kill();
                 input.sourceRequest->deleteLater(); input.sourceRequest = nullptr;
             }
-            auto *combo = qobject_cast<QComboBox *>(input.widget); const QSignalBlocker blocker(combo);
-            if (includeSelf && input.key == key) input.selection = combo->currentData().toString();
+            if (includeSelf && input.key == key) input.selection = selection(input);
             else input.selection.clear();
-            input.options.clear(); combo->clear(); combo->setEnabled(false);
+            input.options.clear();
+            clearChoice(input);
             updateChoiceHint(input, QStringLiteral("等待选择上级参数或读取选项…"));
         }
         if (sourceTimer_) sourceTimer_->start();
@@ -530,7 +595,8 @@ private:
                 auto &field = guard->inputs_[i]; field.sourceRequest = nullptr; field.sourceLoading = false; field.sourceReady = ok;
                 field.options = options; field.optionsError = ok ? QString() : error.isEmpty() ? QStringLiteral("读取失败，请重试。") : error;
                 if (ok) {
-                    const QString desired = field.optionsLoaded ? field.selection : CommandParameters::scalarText(field.definition.value("default"));
+                    const QString desired = field.optionsLoaded ? field.selection
+                        : choiceValue(field, CommandParameters::initialValue(field.definition, guard->snapshot_, true));
                     populateChoice(field, desired);
                     guard->invalidateSources(field.key);
                 } else updateChoiceHint(field, error.isEmpty() ? QStringLiteral("读取失败，点击刷新选项重试。") : error);
