@@ -17,6 +17,7 @@ class ProjectsPage final : public QWidget
     Q_OBJECT
 public:
     explicit ProjectsPage(AppDatabase *database, QWidget *parent = nullptr);
+    void openRecord(int recordId);
     bool showProjectOverview(int projectId, QString *errorMessage = nullptr);
     int currentProjectId() const { return current_.id; }
 
@@ -35,7 +36,7 @@ private:
     void openProjectDirectory(const AppDatabase::Project &project);
     bool deleteProject(QWidget *parent);
     void refreshWorkRecords();
-    void recordDialog(bool creating);
+    void recordDialog(bool creating, bool showBody = false);
     void deleteWorkRecord();
     void openGitHistory();
     void refreshGitAvailability();

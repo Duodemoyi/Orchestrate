@@ -7,6 +7,7 @@
 #include <QAccessible>
 #include <QApplication>
 #include <QCloseEvent>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPropertyAnimation>
 #include <QQueue>
@@ -87,9 +88,10 @@ void paintResultSymbol(QPainter &p, QPointF center, RunOutcomeKind outcome, cons
 class DesktopNotificationService::Popup final : public QWidget
 {
 public:
-    Popup()
+    explicit Popup(Activation activate)
         : QWidget(nullptr, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint
-                           | Qt::WindowDoesNotAcceptFocus | Qt::NoDropShadowWindowHint)
+                           | Qt::WindowDoesNotAcceptFocus | Qt::NoDropShadowWindowHint),
+          activate_(std::move(activate))
     {
         setObjectName(QStringLiteral("taskNotification"));
         setWindowTitle(QStringLiteral("Orchestrate 任务提醒"));
@@ -125,6 +127,28 @@ public:
     }
 
 protected:
+    void mousePressEvent(QMouseEvent *event) override
+    {
+        if (event->button() != Qt::LeftButton || !canOpen()) return;
+        pressed_ = current_.id;
+        event->accept();
+    }
+
+    void mouseReleaseEvent(QMouseEvent *event) override
+    {
+        if (event->button() != Qt::LeftButton) return;
+        const auto pressed = std::exchange(pressed_, RunId{});
+        const auto point = event->position().toPoint();
+        if (!pressed.isValid() || pressed != current_.id || !rect().contains(point)
+            || dismiss_.geometry().contains(point) || !canOpen()) return;
+        // A leave guard may open a modal dialog. Consume this exact result
+        // before navigating, so a queued completion can never steal the click.
+        const auto notification = current_;
+        const auto activate = activate_;
+        advance();
+        activate(notification);
+    }
+
     void enterEvent(QEnterEvent *event) override
     {
         QWidget::enterEvent(event);
@@ -210,6 +234,11 @@ protected:
     }
 
 private:
+    bool canOpen() const
+    {
+        return activate_ && current_.id.isValid() && current_.toolDatabaseId > 0;
+    }
+
     void placeOn(QScreen *screen)
     {
         if (!screen) return;
@@ -243,6 +272,9 @@ private:
             return;
         }
         current_ = pending_.dequeue();
+        pressed_ = {};
+        setCursor(canOpen() ? Qt::PointingHandCursor : Qt::ArrowCursor);
+        setAccessibleDescription(canOpen() ? QStringLiteral("单击打开对应工具") : QString());
         const auto description = current_.toolName + QStringLiteral("，") + current_.commandName
             + QStringLiteral("，") + resultPhrase(current_.outcome);
         setAccessibleName(description);
@@ -267,11 +299,13 @@ private:
     QMetaObject::Connection geometryConnection_;
     QQueue<RunNotification> pending_;
     RunNotification current_;
+    Activation activate_;
+    RunId pressed_;
     int remaining_ = ReadingTimeMs;
 };
 
-DesktopNotificationService::DesktopNotificationService(QWidget *window)
-    : window_(window)
+DesktopNotificationService::DesktopNotificationService(QWidget *window, Activation activate)
+    : window_(window), activate_(std::move(activate))
 {
 }
 
@@ -307,7 +341,7 @@ NotificationDispatchStatus DesktopNotificationService::dispatch(const RunNotific
         ? window_->screen() : QGuiApplication::screenAt(QCursor::pos());
     if (!screen) screen = QGuiApplication::primaryScreen();
     if (!screen) return NotificationDispatchStatus::Unavailable;
-    if (!popup_) popup_ = std::make_unique<Popup>();
+    if (!popup_) popup_ = std::make_unique<Popup>(activate_);
     popup_->enqueue(notification, screen);
     return NotificationDispatchStatus::Requested;
 }

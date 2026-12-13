@@ -1801,8 +1801,8 @@ private slots:
 
 int main(int argc,char **argv) {
     QApplication app(argc,argv); app.setQuitOnLastWindowClosed(false); QStandardPaths::setTestModeEnabled(true);
-    QFontDatabase::addApplicationFont("C:/Windows/Fonts/msyh.ttc");
-    QFontDatabase::addApplicationFont("C:/Windows/Fonts/msyhbd.ttc");
+    TestSupport::loadSystemFont("msyh.ttc");
+    TestSupport::loadSystemFont("msyhbd.ttc");
     app.setFont(QFont(QStringLiteral("Microsoft YaHei"),9)); app.setStyle(QStyleFactory::create("Fusion"));
     app.setOrganizationName("OrchestrateClipboardTest-"+QUuid::createUuid().toString(QUuid::Id128)); app.setApplicationName("ClipboardTest");
     ClipboardTest test; return QTest::qExec(&test,argc,argv);

@@ -1,4 +1,7 @@
 <RCC>
+    <qresource prefix="/docs">
+        <file alias="CHANGELOG.md">../../CHANGELOG.md</file>
+    </qresource>
     <qresource prefix="/ocr">
         <file alias="recognize.ps1">../src/ocr/recognize.ps1</file>
     </qresource>

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(Orchestrate VERSION 1.1.0 LANGUAGES CXX)
+project(Orchestrate VERSION 1.2.0 LANGUAGES CXX)
 
 option(ORCHESTRATE_DEV_BUILD "Use the development executable and display name" ON)
 if(ORCHESTRATE_DEV_BUILD)
@@ -47,6 +47,7 @@ add_subdirectory(third_party)
 add_executable(OrchestrateMath WIN32 src/math/mathworker.cpp)
 target_link_libraries(OrchestrateMath PRIVATE OrchestrateMicroTeX Qt6::Gui)
 install(TARGETS OrchestrateMath RUNTIME DESTINATION bin)
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../CHANGELOG.md" DESTINATION bin)
 
 add_library(OrchestrateUpdate STATIC
     src/update/updatechecker.cpp src/update/updatechecker.h
@@ -75,6 +76,9 @@ add_library(OrchestrateText STATIC
     src/widgets/headingtextedit.h
     src/widgets/markdowntext.cpp src/widgets/markdowntext.h
     src/widgets/markdownedit.cpp src/widgets/markdownedit.h
+    src/widgets/markdowninput.cpp
+    src/widgets/markdownimagecontroller.cpp src/widgets/markdownimagecontroller.h
+    src/widgets/markdownimageview.cpp
     src/widgets/recordimagestore.cpp src/widgets/recordimagestore.h
     src/widgets/styledtitleedit.cpp src/widgets/styledtitleedit.h
     src/widgets/textcolortoolbar.cpp src/widgets/textcolortoolbar.h
@@ -105,6 +109,7 @@ target_link_libraries(OrchestrateClipboard PRIVATE Qt6::Concurrent)
 target_include_directories(OrchestrateClipboard PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
 add_library(OrchestrateData STATIC
+    src/data/workspacebackup.cpp src/data/workspacebackup.h
     src/data/appdatabase.cpp src/data/appdatabase.h
     src/data/repositorybase.cpp src/data/repositorybase.h src/data/repositoryhelpers.h
     src/data/projectrepository.cpp src/data/projectrepository.h
@@ -115,6 +120,7 @@ target_link_libraries(OrchestrateData PUBLIC Qt6::Core Qt6::Sql)
 target_include_directories(OrchestrateData PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
 add_library(OrchestrateAutomation STATIC
+    src/automation/automationservice.cpp src/automation/automationservice.h
     src/automation/manifestparser.cpp src/automation/manifestparser.h
     src/automation/commandidentityreconciler.cpp src/automation/commandidentityreconciler.h
     src/automation/commandpresentation.cpp src/automation/commandpresentation.h
@@ -141,16 +147,21 @@ add_library(OrchestrateApplication STATIC
     src/widgets/shortcutsettings.h
     src/widgets/personalnoteeditor.cpp src/widgets/personalnoteeditor.h
     src/pages/homepage.cpp src/pages/homepage.h
+    src/pages/demorecord.cpp src/pages/demorecord.h
+    src/pages/settingspage.cpp src/pages/settingspage.h
+    src/pages/backupdialog.cpp src/pages/backupdialog.h
     src/pages/projectspage.cpp
     src/pages/projectspage.h
     src/pages/collaborationrecorddialog.cpp
     src/pages/collaborationrecorddialog.h
     src/pages/automationpage.cpp
+    src/pages/automationactions.cpp
     src/pages/automationpage.h
 )
 target_link_libraries(OrchestrateApplication PUBLIC
     OrchestrateData OrchestrateAutomation OrchestrateNotifications OrchestrateText
     OrchestrateShortcut OrchestrateAutoStart OrchestrateUpdate OrchestrateClipboard OrchestrateGit)
+target_link_libraries(OrchestrateApplication PRIVATE Qt6::Concurrent)
 target_include_directories(OrchestrateApplication PUBLIC
     ${CMAKE_CURRENT_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR}/src)
 if (WIN32)
@@ -191,6 +202,22 @@ if (WIN32)
         VERSION "${PROJECT_VERSION}"
     )
 endif()
+
+# Ship exactly the shared local adapter and its manifest. The non-discovery
+# filename keeps the example opt-in even when built-in tools synchronize.
+set(adapter_source "${CMAKE_CURRENT_SOURCE_DIR}/../docs/examples/tool-adapter")
+function(stage_example_adapter target)
+    set(destination "$<TARGET_FILE_DIR:${target}>/tools/example-adapter")
+    add_custom_target(${target}ExampleAdapter
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${destination}"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${adapter_source}/adapter.py" "${destination}/adapter.py"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${adapter_source}/orchestrate-tool.json" "${destination}/example.json"
+        VERBATIM)
+    add_dependencies(${target} ${target}ExampleAdapter)
+endfunction()
+stage_example_adapter(Orchestrate)
+install(FILES "${adapter_source}/adapter.py" DESTINATION bin/tools/example-adapter)
+install(FILES "${adapter_source}/orchestrate-tool.json" DESTINATION bin/tools/example-adapter RENAME example.json)
 
 # 内置工具随程序一起放在 <程序目录>/tools/，Orchestrate 启动时自动同步。
 # 只复制脚本和声明，工具运行时写在 tools/<工具>/state/ 里的状态不会被覆盖。

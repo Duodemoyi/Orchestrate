@@ -1,5 +1,6 @@
 #pragma once
 
+#include "platform/systemprogram.h"
 #include "processcapture.h"
 #include "posixregistration.h"
 #include <QByteArray>
@@ -16,8 +17,7 @@ namespace WslProcess {
 inline QString program()
 {
 #ifdef Q_OS_WIN
-    return QDir(qEnvironmentVariable("SystemRoot", "C:/Windows"))
-        .filePath(QStringLiteral("System32/wsl.exe"));
+    return systemProgram(QStringLiteral("wsl.exe"));
 #else
     return QStringLiteral("wsl.exe");
 #endif

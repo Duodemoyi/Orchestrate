@@ -16,6 +16,8 @@ class WorkspaceRepository;
 class AppDatabase
 {
 public:
+    static constexpr int CurrentSchemaVersion = 11;
+
     struct ClipboardTab {
         int id = 0;
         QString name;
@@ -166,6 +168,7 @@ public:
     bool setWorkRecordFolder(int id, int folderId, QString *errorMessage = nullptr);
     QList<WorkRecord> workRecords(int projectId, QString *errorMessage = nullptr) const;
     // Save all user-authored fields together; update identity/timestamps only on success.
+    bool createProjectWithRecord(const QString &name, WorkRecord *record, QString *errorMessage);
     bool saveWorkRecord(WorkRecord *record, QString *errorMessage = nullptr);
     bool addWorkRecord(int projectId, const QString &content, QString *errorMessage = nullptr);
     bool addWorkRecord(int projectId, const QString &title, const QString &content, QString *errorMessage = nullptr);

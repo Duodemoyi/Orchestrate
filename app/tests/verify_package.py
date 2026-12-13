@@ -303,6 +303,12 @@ def verify(version, schema, archive_path, source_commit, fixture_root):
         "tools/scheduled-shutdown/orchestrate-tool.json",
     ):
         assert (package / relative).is_file(), relative
+    if tuple(map(int, version.split("."))) >= (1, 2, 0):
+        for relative in ("tools/example-adapter/adapter.py", "tools/example-adapter/example.json", "CHANGELOG.md"):
+            assert (package / relative).is_file(), relative
+        history = (package / "CHANGELOG.md").read_text(encoding="utf-8")
+        first = next((line for line in history.splitlines() if line.startswith("## ")), "")
+        assert re.match(r"^## \[?v" + re.escape(version) + r"(?:\]|\s|$)", first), first
     executable_metadata = verify_executable_metadata(package / "Orchestrate.exe", version)
 
     environment = dict(os.environ)
@@ -374,7 +380,7 @@ def verify(version, schema, archive_path, source_commit, fixture_root):
 def main():
     root = Path(__file__).resolve().parents[2]
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("version", help="Application version, e.g. 1.1.0 or v1.1.0")
+    parser.add_argument("version", help="Application version, e.g. 1.2.0 or v1.2.0")
     parser.add_argument("schema", type=int, help="Expected SQLite schema version")
     parser.add_argument("--archive", type=Path, help="Archive path (defaults to dist/)")
     parser.add_argument("--source-commit", help="Expected source commit (defaults to HEAD)")

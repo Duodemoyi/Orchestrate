@@ -1,8 +1,12 @@
 #include "homepage.h"
 
 #include "ui/theme.h"
+#include "clipboard/clipboardmonitor.h"
+#include "platform/globalshortcut.h"
+#include "widgets/shortcutsettings.h"
 #include "widgets/personalnoteeditor.h"
 
+#include <algorithm>
 #include <QApplication>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -51,6 +55,10 @@ HomePage::HomePage(AppDatabase *database, QWidget *parent)
     columns->addWidget(projects_.stack->parentWidget(), 1);
     columns->addWidget(tools_.stack->parentWidget(), 1);
     layout->addLayout(columns);
+    quickActions_ = new QWidget(content);
+    quickActions_->setObjectName("homeQuickActions");
+    quickActions_->hide();
+    layout->addWidget(quickActions_);
 
     auto *noteCard = new QFrame(content);
     noteCard->setObjectName(QStringLiteral("personalNoteCard"));
@@ -126,7 +134,24 @@ HomePage::Section HomePage::makeSection(RecentKind kind, const QString &title, c
     section.action = new QPushButton(actionText, statePage);
     section.action->setObjectName(QStringLiteral("open%1Module").arg(suffix));
     UiTheme::setRole(section.action, "quiet");
-    stateLayout->addWidget(section.action, 0, Qt::AlignLeft);
+    auto *actions = new QHBoxLayout;
+    actions->addWidget(section.action);
+    const bool project = kind == RecentKind::Project;
+    section.example = new QPushButton(project ? QStringLiteral("导入演示记录") : QStringLiteral("导入示例工具"), statePage);
+    section.example->setObjectName(project ? "importDemoRecord" : "importExampleTool");
+    section.example->setToolTip(project ? QStringLiteral("新建示例项目，查看公式、插图和文字着色。")
+        : QStringLiteral("先预览再导入。运行示例需 Python 3.9 或更高版本，导入时不会运行命令。"));
+    UiTheme::setRole(section.example, "quiet");
+    connect(section.example, &QPushButton::clicked, this, [this, project] {
+        QString error;
+        if (!commitIfEditing(&error)) { showNavigationError(error); return; }
+        showNavigationError({});
+        if (project) emit demoRecordRequested();
+        else emit exampleToolRequested();
+    });
+    actions->addWidget(section.example);
+    actions->addStretch();
+    stateLayout->addLayout(actions);
     section.retry = new QPushButton(QStringLiteral("重试"), statePage);
     section.retry->setObjectName(QStringLiteral("retryRecent%1").arg(suffix));
     UiTheme::setRole(section.retry, "quiet");
@@ -153,6 +178,7 @@ void HomePage::reloadSection(const Section &section, RecentKind kind)
     QString error;
     const auto objects = database_->workspaceRepository().recentObjects(kind, &error);
     section.list->clear();
+    section.example->hide();
     if (!error.isEmpty()) {
         section.state->setText(QStringLiteral("读取失败：%1").arg(error));
         section.action->hide();
@@ -164,6 +190,16 @@ void HomePage::reloadSection(const Section &section, RecentKind kind)
     if (objects.isEmpty()) {
         section.state->setText(section.state->property("emptyText").toString());
         section.action->show();
+        if (kind == RecentKind::Project) {
+            const auto projects = database_->projects(&error);
+            section.example->setVisible(error.isEmpty() && projects.isEmpty());
+        } else {
+            const auto tools = database_->automationTools(0, &error);
+            const bool exists = std::any_of(tools.cbegin(), tools.cend(), [](const auto &tool) {
+                return tool.targetType == "windows-local" && tool.externalId == "example-adapter";
+            });
+            section.example->setVisible(error.isEmpty() && !exists);
+        }
         section.stack->setCurrentWidget(section.state->parentWidget());
         return;
     }
@@ -178,10 +214,67 @@ void HomePage::reloadSection(const Section &section, RecentKind kind)
     section.stack->setCurrentWidget(section.list);
 }
 
+void HomePage::bindQuickActions(GlobalShortcut *clipboard, GlobalShortcut *ocr, ClipboardMonitor *monitor)
+{
+    auto *row = new QHBoxLayout(quickActions_);
+    row->setContentsMargins(0, 0, 0, 0);
+    auto *label = new QLabel(QStringLiteral("按需开启"), quickActions_);
+    UiTheme::setRole(label, "muted");
+    row->addWidget(label);
+    const auto button = [&](const QString &name) {
+        auto *action = new QPushButton(quickActions_);
+        action->setObjectName(name);
+        UiTheme::setRole(action, "quiet");
+        row->addWidget(action);
+        return action;
+    };
+    for (auto *shortcut : {clipboard, ocr}) {
+        auto *action = button(shortcut->definition().objectPrefix + "HomeEnable");
+        const auto update = [action, shortcut, clipboard] {
+            const QString name = shortcut == clipboard ? QStringLiteral("快捷剪贴板") : QStringLiteral("截图识字");
+            action->setText(name + "  " + GlobalShortcut::text(shortcut->binding()));
+            const bool enabled = shortcut->enabled() && !shortcut->hasError();
+            action->setDisabled(enabled);
+            if (enabled) action->setText(name + QStringLiteral("已开启"));
+        };
+        update();
+        connect(shortcut, &GlobalShortcut::statusChanged, action, update);
+        connect(action, &QPushButton::clicked, this, [this, shortcut] {
+            const bool ok = ShortcutSettings::changeEnabled(*shortcut, *database_, true);
+            showNavigationError(ok ? QString() : shortcut->status());
+        });
+    }
+    auto *listen = button("clipboardMonitorHomeEnable");
+    listen->setToolTip(QStringLiteral("自动保存之后复制的内容，可在剪贴板设置中关闭。"));
+    const auto refresh = [listen](bool enabled) {
+        listen->setText(enabled ? QStringLiteral("已监听剪贴板") : QStringLiteral("监听剪贴板并保存历史"));
+        listen->setDisabled(enabled);
+    };
+    refresh(monitor->enabled());
+    connect(monitor, &ClipboardMonitor::enabledChanged, listen, refresh);
+    connect(listen, &QPushButton::clicked, this, [this, monitor] {
+        QString error;
+        monitor->setEnabled(true, &error);
+        showNavigationError(error);
+    });
+    row->addStretch();
+    auto *dismiss = button("dismissHomeTips");
+    dismiss->setText(QStringLiteral("不再提示"));
+    connect(dismiss, &QPushButton::clicked, this, [this] {
+        QString error;
+        if (database_->setSetting("home.quick_actions_hidden", "true", &error)) quickActions_->hide();
+        showNavigationError(error);
+    });
+    reload();
+}
+
 void HomePage::reload()
 {
     reloadSection(projects_, RecentKind::Project);
     reloadSection(tools_, RecentKind::Tool);
+    quickActions_->setVisible(quickActions_->layout()
+        && (!projects_.example->isHidden() || !tools_.example->isHidden())
+        && database_->setting("home.quick_actions_hidden") != "true");
 
     QString error;
     const PersonalNote note = database_->workspaceRepository().personalNote(&error);

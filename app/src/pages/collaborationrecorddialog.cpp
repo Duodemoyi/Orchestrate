@@ -167,6 +167,11 @@ void CollaborationRecordDialog::resetDraft()
     updateStatus();
 }
 
+void CollaborationRecordDialog::showBody()
+{
+    sections_->setCurrentIndex(1);
+}
+
 void CollaborationRecordDialog::showSection()
 {
     auto *editor = sections_->currentIndex() == 0 ? summary_ : body_;

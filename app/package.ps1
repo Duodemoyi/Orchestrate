@@ -1,9 +1,9 @@
 param(
     [string]$ReleaseTag,
-    [string]$QtRoot = 'D:/CodeTools/Qt/Qt/6.11.2/mingw_64',
-    [string]$MinGWRoot = 'D:/CodeTools/Qt/Qt/Tools/mingw1310_64',
-    [string]$CMakeExe = 'D:/CodeTools/Qt/Qt/Tools/CMake_64/bin/cmake.exe',
-    [string]$NinjaExe = 'D:/CodeTools/Qt/Qt/Tools/Ninja/ninja.exe',
+    [string]$QtRoot,
+    [string]$MinGWRoot,
+    [string]$CMakeExe,
+    [string]$NinjaExe,
     [string]$QtSourceDir = '',
     [string]$OutputDir = (Join-Path $PSScriptRoot '../dist'),
     [switch]$KeepWork
@@ -46,6 +46,26 @@ if ($ReleaseTag -notmatch '^v[0-9]+\.[0-9]+(?:\.[0-9]+)?$') { throw 'ReleaseTag 
 $tagVersion = $ReleaseTag.Substring(1)
 if ($tagVersion.Split('.').Count -eq 2) { $tagVersion += '.0' }
 if ([version]$tagVersion -ne [version]$version) { throw 'ReleaseTag does not match the application version.' }
+# Prefer explicit parameters, then the local build cache and tools on PATH.
+$cachePath = Join-Path $PSScriptRoot 'build-qt/CMakeCache.txt'
+$cache = @{}
+if (Test-Path -LiteralPath $cachePath) {
+    foreach ($line in Get-Content -LiteralPath $cachePath -Encoding UTF8) {
+        if ($line -match '^(\w+):\w+=(.+)$') { $cache[$Matches[1]] = $Matches[2] }
+    }
+}
+function Resolve-BuildProgram([string]$Key, [string]$Name) {
+    if ($cache[$Key] -and (Test-Path -LiteralPath $cache[$Key] -PathType Leaf)) { return $cache[$Key] }
+    $program = Get-Command -Name $Name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (!$program) { throw "Cannot find $Name. Configure app/build-qt or pass the toolchain paths to package.ps1." }
+    return $program.Source
+}
+if (!$QtRoot) { $QtRoot = $env:QTDIR }
+if (!$QtRoot -and $cache['Qt6_DIR']) { $QtRoot = [IO.Path]::GetFullPath((Join-Path $cache['Qt6_DIR'] '../../..')) }
+if (!$QtRoot) { $QtRoot = Split-Path (Split-Path (Resolve-BuildProgram 'QT_QTPATHS_EXECUTABLE' 'qtpaths.exe')) }
+if (!$MinGWRoot) { $MinGWRoot = Split-Path (Split-Path (Resolve-BuildProgram 'CMAKE_CXX_COMPILER' 'g++.exe')) }
+if (!$CMakeExe) { $CMakeExe = Resolve-BuildProgram 'CMAKE_COMMAND' 'cmake.exe' }
+if (!$NinjaExe) { $NinjaExe = Resolve-BuildProgram 'CMAKE_MAKE_PROGRAM' 'ninja.exe' }
 if (-not $QtSourceDir) { $QtSourceDir = Join-Path (Split-Path $QtRoot -Parent) 'Src' }
 foreach ($required in @($CMakeExe, $NinjaExe, "$QtRoot/bin/qtpaths.exe", "$QtRoot/bin/windeployqt.exe",
         "$MinGWRoot/bin/g++.exe", "$QtSourceDir/qtbase/LICENSES", "$QtSourceDir/qtsvg/LICENSES", "$MinGWRoot/licenses")) {
@@ -126,11 +146,12 @@ try {
         compiler = 'MinGW GCC'; built_at_utc = [DateTime]::UtcNow.ToString('o') }
     Write-Utf8 (Join-Path $packageRoot 'build-info.json') (($info | ConvertTo-Json) + "`n")
 
-    foreach ($required in @('Orchestrate.exe', 'OrchestrateMath.exe', 'LICENSE',
+    foreach ($required in @('Orchestrate.exe', 'OrchestrateMath.exe', 'LICENSE', 'CHANGELOG.md',
             'licenses/microtex/LICENSE', 'licenses/microtex/fonts/OFL.txt', 'licenses/tinyxml2/LICENSE.txt',
             'Qt6Core.dll', 'Qt6Gui.dll', 'Qt6Widgets.dll', 'Qt6Sql.dll', 'Qt6Network.dll',
             'libgcc_s_seh-1.dll', 'libstdc++-6.dll', 'libwinpthread-1.dll', 'platforms/qwindows.dll',
             'sqldrivers/qsqlite.dll', 'imageformats/qgif.dll', 'tls/qschannelbackend.dll', 'updater/Update-Orchestrate.ps1',
+            'tools/example-adapter/adapter.py', 'tools/example-adapter/example.json',
             'tools/scheduled-shutdown/orchestrate-tool.json')) {
         if (-not (Test-Path -LiteralPath (Join-Path $packageRoot $required))) { throw "Missing runtime file: $required" }
     }

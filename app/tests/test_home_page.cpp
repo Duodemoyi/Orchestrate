@@ -1,5 +1,20 @@
 #include "mainwindow.h"
 #include "pages/homepage.h"
+#include "pages/automationpage.h"
+#include "pages/demorecord.h"
+#include "pages/collaborationrecorddialog.h"
+#include "pages/settingspage.h"
+#include "widgets/mathpreview.h"
+#include "widgets/markdownedit.h"
+#include "pages/backupdialog.h"
+#include <QFileDialog>
+#include <QTemporaryDir>
+#include <QMessageBox>
+#include "platform/fileaccess.h"
+#include "widgets/recordimagestore.h"
+#include <QDialogButtonBox>
+#include <QAction>
+#include <QTimer>
 #include "pages/projectspage.h"
 #include "test_support.h"
 #include "ui/theme.h"
@@ -9,6 +24,7 @@
 #include <QApplication>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QLineEdit>
 #include <QInputMethodEvent>
 #include <QLabel>
 #include <QListWidget>
@@ -143,6 +159,170 @@ private slots:
     {
         database_.reset();
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
+
+    void optionalFirstRun()
+    {
+        QVERIFY(database_->setSetting("global_shortcut_enabled", "false"));
+        MainWindow window;
+        window.resize(980, 640);
+        window.show();
+        QTest::qWait(40);
+        auto *home = window.findChild<HomePage *>();
+        QVERIFY(home && home->isVisible());
+        const auto button = [&](const char *name) { return window.findChild<QPushButton *>(name); };
+        for (auto name : {"importDemoRecord", "importExampleTool", "quickClipboardHomeEnable",
+                          "screenOcrHomeEnable", "clipboardMonitorHomeEnable", "dismissHomeTips"}) {
+            auto *action = button(name);
+            QVERIFY(action && action->isVisible());
+            QVERIFY(home->rect().contains(action->mapTo(home, action->rect().topRight())));
+        }
+        QVERIFY(button("backupWorkspace") && button("restoreWorkspace"));
+        QVERIFY(button("quickClipboardHomeEnable")->text().contains("Alt+D"));
+        QVERIFY(button("screenOcrHomeEnable")->text().contains("Alt+S"));
+        QVERIFY(!button("quickClipboardEnabled")->isChecked());
+        QVERIFY(!button("screenOcrEnabled")->isChecked());
+        QVERIFY(database_->projects().isEmpty());
+        QVERIFY(database_->automationTools(0).isEmpty());
+        auto *listening = window.findChild<QAction *>("clipboardListening");
+        QVERIFY(listening && !listening->isChecked());
+        TestSupport::capture(window, "first-run");
+        if (QGuiApplication::platformName() == "offscreen") {
+            button("quickClipboardHomeEnable")->click();
+            QVERIFY(button("quickClipboardEnabled")->isChecked());
+            QVERIFY(!listening->isChecked());
+            QVERIFY(!button("screenOcrEnabled")->isChecked());
+            button("screenOcrHomeEnable")->click();
+            QVERIFY(button("screenOcrEnabled")->isChecked());
+            QCOMPARE(database_->setting("screen_ocr_enabled"), "true");
+            QCOMPARE(database_->setting("quick_clipboard_enabled"), "true");
+        }
+        button("clipboardMonitorHomeEnable")->click();
+        QVERIFY(listening->isChecked());
+        QCOMPARE(database_->setting("clipboard.monitor"), "true");
+        listening->setChecked(false);
+        QVERIFY(button("clipboardMonitorHomeEnable")->isEnabled());
+        button("dismissHomeTips")->click();
+        home->reload();
+        QVERIFY(!button("dismissHomeTips")->isVisible());
+        button("importDemoRecord")->click();
+        QTRY_COMPARE(window.currentPage(), WorkspacePage::Projects);
+        QVERIFY(window.findChild<CollaborationRecordDialog *>());
+        QTRY_VERIFY(window.findChild<QWidget *>("recordBodyEditor")->isVisible());
+        const auto projects = database_->projects();
+        QCOMPARE(projects.size(), 1);
+        const auto records = database_->workRecords(projects.first().id);
+        QCOMPARE(records.size(), 1);
+        const auto content = records.first().content;
+        QVERIFY(content.contains("{color:rainbow}") && content.contains("\\sqrt"));
+        const auto ids = RecordImageStore::extractIds(content);
+        QCOMPARE(ids.size(), 1);
+        RecordImageStore images(QFileInfo(database_->databasePath()).dir().filePath("record-images"));
+        QVERIFY(!images.image(*ids.begin()).isNull());
+        auto *body = window.findChild<QWidget *>("recordBodyEditor")->findChild<MarkdownEdit *>();
+        QVERIFY(body);
+        QTRY_VERIFY_WITH_TIMEOUT(body->math()->images().size() >= 3, 6000);
+        QTest::qWait(80);
+        TestSupport::capture(window, "demo-record");
+        QVERIFY(window.showHome());
+        QTRY_VERIFY(home->isVisible());
+        QVERIFY(!button("importDemoRecord")->isVisible());
+        QVERIFY(button("importExampleTool")->isVisible());
+        QCOMPARE(database_->workspaceRepository().recentObjects(RecentKind::Project).size(), 1);
+        for (bool accept : {false, true}) {
+            bool previewed = false;
+            QTimer::singleShot(0, &window, [&] {
+                auto *preview = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                if (!preview) return;
+                previewed = preview->objectName() == "manifestUpdatePreview";
+                if (previewed && accept) preview->accept();
+                else preview->reject();
+            });
+            button("importExampleTool")->click();
+            QVERIFY(previewed);
+            QCOMPARE(database_->automationTools(0).size(), accept ? 1 : 0);
+        }
+        QTRY_COMPARE(window.currentPage(), WorkspacePage::Tools);
+        const auto tool = database_->automationTools(0).first();
+        QCOMPARE(tool.externalId, "example-adapter");
+        QVERIFY(!tool.builtin && QFileInfo::exists(tool.registrationPath));
+        QVERIFY(QFileInfo::exists(QDir(tool.workingDirectory).filePath("adapter.py")));
+        QCOMPARE(database_->toolCommands(tool.id).size(), 4);
+        QVERIFY(!window.findChild<AutomationPage *>()->hasRunningCommands());
+        QVERIFY(window.showHome());
+        QTRY_VERIFY(home->isVisible());
+        QVERIFY(!button("importExampleTool")->isVisible());
+    }
+
+    void backupAndRestoreDialogs()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto path = temp.filePath("workbench.orbk");
+        QVERIFY(database_->setSetting("global_shortcut_enabled", "false"));
+        MainWindow window;
+        window.resize(980, 640);
+        window.show();
+        const auto navigation = window.findChildren<QPushButton *>("navButton");
+        navigation.at(workspacePageIndex(WorkspacePage::Settings))->click();
+        auto *settings = window.findChild<SettingsPage *>();
+        auto *backup = window.findChild<QPushButton *>("backupWorkspace");
+        QVERIFY(settings && backup);
+        QTest::qWait(280);
+        settings->ensureWidgetVisible(backup, 0, 100);
+        TestSupport::capture(window, "backup-settings");
+        QTimer driver;
+        QElapsedTimer elapsed;
+        elapsed.start();
+        bool selected = false;
+        bool confirmed = false;
+        bool accept = false;
+        connect(&driver, &QTimer::timeout, &window, [&] {
+            auto *modal = QApplication::activeModalWidget();
+            if (auto *picker = qobject_cast<QFileDialog *>(modal)) {
+                if (elapsed.elapsed() > 10000) {
+                    picker->reject();
+                    return;
+                }
+                if (selected) return;
+                selected = true;
+                picker->setDirectory(temp.path());
+                auto *name = picker->findChild<QLineEdit *>("fileNameEdit");
+                if (!name) {
+                    picker->reject();
+                    return;
+                }
+                name->setText(QFileInfo(path).fileName());
+                QMetaObject::invokeMethod(picker, "accept", Qt::QueuedConnection);
+            } else if (auto *message = qobject_cast<QMessageBox *>(modal)) {
+                confirmed = message->windowTitle() == QStringLiteral("恢复并重启");
+                if (confirmed) message->button(accept ? QMessageBox::Yes : QMessageBox::No)->click();
+                else message->accept();
+            }
+        });
+        driver.start(30);
+        backup->click();
+        QVERIFY(selected && QFileInfo(path).size() > 0);
+        selected = false;
+        window.findChild<QPushButton *>("restoreWorkspace")->click();
+        QVERIFY(confirmed && !window.pendingRestore());
+        selected = confirmed = false;
+        accept = true;
+        auto verified = BackupDialog::run(&window, true);
+        QVERIFY(confirmed && verified);
+        QVERIFY(database_->isOpen());
+    }
+
+    void demoFailureDoesNotLeaveProjectOrImage()
+    {
+        QVERIFY(sql(database_->databasePath(), {"CREATE TRIGGER demo_fail BEFORE INSERT ON project_work_records "
+            "BEGIN SELECT RAISE(ABORT, 'demo failure'); END"}));
+        QString error;
+        AppDatabase::WorkRecord record;
+        QVERIFY(!DemoRecord::importRecord(*database_, &record, &error));
+        QVERIFY(error.contains("demo failure"));
+        QVERIFY(database_->projects().isEmpty());
+        QVERIFY(QDir(QFileInfo(database_->databasePath()).dir().filePath("record-images")).entryList(QDir::Files).isEmpty());
     }
 
     void recentCapacityOrderingRenameDeleteAndFailure()
@@ -795,5 +975,15 @@ private slots:
     }
 };
 
-QTEST_MAIN(HomePageTest)
+int main(int argc, char **argv)
+{
+    if (FileAccess::isHelper(argc, argv)) {
+        QCoreApplication helper(argc, argv);
+        return FileAccess::runHelper(helper.arguments(), false);
+    }
+    QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    QApplication app(argc, argv);
+    HomePageTest test;
+    return QTest::qExec(&test, argc, argv);
+}
 #include "test_home_page.moc"

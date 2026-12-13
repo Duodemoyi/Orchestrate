@@ -264,8 +264,10 @@ private slots:
         QVERIFY(QFile::copy(QCoreApplication::applicationFilePath(),helper+"/ssh.exe"));
         qputenv("PATH",QDir::toNativeSeparators(helper).toUtf8()+";"+originalPath);
         auto project=db.projects().first();for(const auto &p:db.projects())if(p.id==ids[0])project=p;
+        QCOMPARE(QStandardPaths::findExecutable("ssh.exe"), helper + "/ssh.exe");
         project.targetType="ssh";project.targetName="availability-fixture";project.directory="/ordinary";QVERIFY(db.updateProject(project));
-        list->currentRowChanged(list->currentRow());QTRY_VERIFY(button->toolTip().contains(QStringLiteral("不是 Git 仓库")));
+        list->currentRowChanged(list->currentRow());
+        QTRY_VERIFY2(button->toolTip().contains(QStringLiteral("不是 Git 仓库")), qPrintable(button->toolTip()));
         project.directory="/offline";QVERIFY(db.updateProject(project));list->currentRowChanged(list->currentRow());
         QTRY_VERIFY(button->toolTip().contains(QStringLiteral("暂时无法确认")));QVERIFY(!button->isEnabled());
         QVERIFY(!button->toolTip().contains(QStringLiteral("当前目录不是")));
@@ -284,7 +286,9 @@ private slots:
         qputenv("PATH",originalPath);
     }
     void sshTransportQuotesPathsAndResolvesHome() {
-        const auto shell=QStringLiteral("E:/Tools/Git/bin/bash.exe");
+        const auto git = QStandardPaths::findExecutable("git.exe");
+        QVERIFY(!git.isEmpty());
+        const auto shell = QDir::cleanPath(QFileInfo(git).dir().filePath("../bin/bash.exe"));
         if(!QFileInfo::exists(shell))QSKIP("Git Bash unavailable");
         const auto helper=root.filePath("ssh-reader-test-fixture");QVERIFY(QDir().mkpath(helper));QVERIFY(QFile::copy(QCoreApplication::applicationFilePath(),helper+"/ssh.exe"));
         qputenv("PATH",QDir::toNativeSeparators(helper).toUtf8()+";"+originalPath);qputenv("ORCHESTRATE_GIT_TEST_SHELL",shell.toUtf8());
@@ -323,7 +327,7 @@ int main(int argc,char **argv) {
         shell.setProcessChannelMode(QProcess::ForwardedChannels);shell.setInputChannelMode(QProcess::ForwardedInputChannel);shell.start();if(!shell.waitForFinished(20000))return 4;return shell.exitCode();
     }
     QApplication app(argc,argv);
-    for(const auto &font:{"msyh.ttc","msyhbd.ttc","segoeui.ttf","consola.ttf"})QFontDatabase::addApplicationFont(QStringLiteral("C:/Windows/Fonts/")+font);
+    for(const auto &font:{"msyh.ttc","msyhbd.ttc","segoeui.ttf","consola.ttf"})TestSupport::loadSystemFont(font);
     app.setFont(QFont(QStringLiteral("Microsoft YaHei"),10));app.setStyle("Fusion");
     UiTheme::install(app);
     if(app.arguments().contains("--ui-review")) {

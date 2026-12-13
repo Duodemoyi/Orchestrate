@@ -11,6 +11,7 @@ class QPushButton;
 
 class ShortcutSettings final : public QWidget {
 public:
+    static bool changeEnabled(GlobalShortcut &shortcut, AppDatabase &database, bool enabled);
     ShortcutSettings(GlobalShortcut &shortcut, AppDatabase &database, QWidget *parent);
 
 private:

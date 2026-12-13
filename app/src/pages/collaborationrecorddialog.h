@@ -17,6 +17,7 @@ public:
                               QWidget *parent = nullptr);
     bool hasSaved() const { return saved_; }
     const AppDatabase::WorkRecord &record() const { return record_; }
+    void showBody();
     void reject() override;
     bool confirmLeave() override;
 signals:

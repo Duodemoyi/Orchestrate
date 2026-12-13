@@ -214,7 +214,9 @@ private slots:
         QuickClipboard picker(database, monitor);
         picker.openAtCursor(QStringLiteral("Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6"));
         auto *preview = picker.findChild<QPlainTextEdit *>("quickClipboardResult");
-        QCoreApplication::processEvents();
+        // Deliver layout work only. The private desktop can send a native
+        // deactivation here, which intentionally dismisses an open picker.
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
         QVERIFY(preview && preview->isVisible());
         QCOMPARE(preview->document()->blockCount(), 6);
         QCOMPARE(preview->verticalScrollBar()->maximum(), 0);

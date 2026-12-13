@@ -50,7 +50,11 @@ ClipboardMonitor::ClipboardMonitor(AppDatabase *database, QObject *parent) : QOb
 bool ClipboardMonitor::setEnabled(bool enabled, QString *error)
 {
     if (!database_->setSetting("clipboard.monitor",enabled ? "true" : "false",error)) return false;
-    enabled_=enabled; timer_.stop(); lastSequence_=clipboardSequence(); return true;
+    enabled_ = enabled;
+    timer_.stop();
+    lastSequence_ = clipboardSequence();
+    emit enabledChanged(enabled);
+    return true;
 }
 
 bool ClipboardMonitor::setHistoryLimit(int limit, QString *error)

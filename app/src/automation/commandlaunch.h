@@ -1,5 +1,6 @@
 #pragma once
 
+#include "platform/systemprogram.h"
 #include "data/appdatabase.h"
 #include "sshconnection.h"
 #include "wslprocess.h"
@@ -138,8 +139,7 @@ inline bool openTerminal(const Spec &spec, QString *error)
     for (const auto c : script) { utf16 += char(c.unicode() & 0xff); utf16 += char(c.unicode() >> 8); }
     if (utf16.toBase64().size() > 28000) { if (error) *error = QStringLiteral("终端命令过长，请减少参数或改用应用内执行。"); return false; }
     QProcess terminal;
-    terminal.setProgram(QDir(qEnvironmentVariable("SystemRoot", "C:/Windows"))
-        .filePath(QStringLiteral("System32/WindowsPowerShell/v1.0/powershell.exe")));
+    terminal.setProgram(systemProgram(QStringLiteral("WindowsPowerShell/v1.0/powershell.exe")));
     terminal.setArguments({"-NoLogo", "-NoProfile", "-NoExit", "-EncodedCommand", QString::fromLatin1(utf16.toBase64())});
     terminal.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *args) {
         args->flags &= ~CREATE_NO_WINDOW;
