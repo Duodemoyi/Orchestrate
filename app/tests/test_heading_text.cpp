@@ -352,6 +352,9 @@ private slots:
         const auto hwnd = reinterpret_cast<HWND>(window.winId());
         auto checkCaption = [&](const QString &stage) {
             QCoreApplication::processEvents();
+            // Closing to the tray may destroy the native surface.
+            const auto current = reinterpret_cast<HWND>(window.internalWinId());
+            if (!current || !IsWindowVisible(current)) return false;
             const auto frame = window.screen()->grabWindow(window.winId()).toImage();
             frame.save(fixture("artifacts/native-caption-" + stage + ".png"));
             const qreal scale = frame.devicePixelRatio();
@@ -367,7 +370,7 @@ private slots:
                 }
             }
             qInfo() << stage << "clean header pixels" << matching << "/" << total
-                    << "native style" << Qt::hex << GetWindowLongPtrW(hwnd,GWL_STYLE)
+                    << "native style" << Qt::hex << GetWindowLongPtrW(current, GWL_STYLE)
                     << "Qt flags" << window.windowHandle()->flags();
             return total > 0 && matching * 100 >= total * 99;
         };

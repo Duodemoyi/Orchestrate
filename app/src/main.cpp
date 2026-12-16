@@ -81,11 +81,12 @@ static int runWorkspace(QApplication &app, std::shared_ptr<WorkspaceBackup> &res
 
     UiTheme::install(app);
 
-    MainWindow window;
-    StartupCoordinator startup;
-
     const auto arguments = app.arguments();
     const int healthArgument = arguments.indexOf(QStringLiteral("--update-health-file"));
+    // An updater must observe a visible home page, even if --tray is also supplied.
+    const bool trayOnly = healthArgument < 0 && arguments.contains(QStringLiteral("--tray"));
+    MainWindow window(nullptr, {}, nullptr, {}, trayOnly ? MainWindow::StartMode::Tray : MainWindow::StartMode::Normal);
+    StartupCoordinator startup;
     QFileInfo healthFile;
     if (window.ready() && healthArgument > 0 && healthArgument + 1 < arguments.size()) {
         const QFileInfo candidate(arguments.at(healthArgument + 1));
@@ -124,7 +125,7 @@ static int runWorkspace(QApplication &app, std::shared_ptr<WorkspaceBackup> &res
         QObject::connect(&window, &QWidget::windowIconChanged, &window, syncLauncher);
 #endif
         // The first frame and the home page share the same native window.
-        startup.startColdStart(window);
+        if (!window.lightweight()) startup.startColdStart(window);
         scheduleCompletedUpdateCleanup();
     } else {
         // Preserve the original database-error window and do not play branding.

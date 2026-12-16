@@ -228,6 +228,10 @@ UpdateWidget::UpdateWidget(QWidget *parent, UpdateChecker *checker) : QWidget(pa
     connect(checker_, &UpdateChecker::notificationRequested, this, &UpdateWidget::updateNotificationRequested);
     setState(State::Idle, QStringLiteral("尚未检查更新。"));
     if (checker_->hasUpdate()) showRelease();
+    if (checker_->checking()) {
+        statusBeforeCheck_ = status_->text();
+        setState(State::Checking, QStringLiteral("正在检查 AtomGit 上的最新版本…"));
+    }
     refreshResult();
 }
 
@@ -261,7 +265,7 @@ void UpdateWidget::showEvent(QShowEvent *event)
 UpdateWidget::~UpdateWidget()
 {
     disconnect(checker_, nullptr, this, nullptr);
-    checker_->cancel();
+    if (checker_->parent() == this) checker_->cancel();
     if (reply_) {
         disconnect(reply_, nullptr, this, nullptr);
         reply_->abort();

@@ -59,6 +59,13 @@ AppDatabase::~AppDatabase()
     }
 }
 
+void AppDatabase::releaseIdleMemory()
+{
+    if (!isOpen()) return;
+    QSqlQuery query(QSqlDatabase::database(connectionName_, false));
+    query.exec(QStringLiteral("PRAGMA shrink_memory"));
+}
+
 bool AppDatabase::open(QString *errorMessage)
 {
     if (isOpen()) {

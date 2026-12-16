@@ -28,8 +28,9 @@ class AutomationPage final : public QWidget
     Q_OBJECT
 
 public:
-    explicit AutomationPage(AppDatabase *database, QWidget *parent = nullptr);
-
+    explicit AutomationPage(AppDatabase *database, QWidget *parent = nullptr,
+                            AutomationService *service = nullptr, int restoredTool = 0);
+    bool readingManifest() const { return !manifestReadsInFlight_.isEmpty(); }
 
     // Re-read every registered tool state once when the application starts.
     // This is intentionally separate from showing/restoring the tray window.
@@ -137,6 +138,7 @@ private:
 
     AppDatabase *database_ = nullptr;
     AutomationService *service_ = nullptr;
+    bool restoringTool_ = false;
     int selectedGroupId_ = 0;
     int selectedToolId_ = 0;
     bool notificationUnavailableExplained_ = false;

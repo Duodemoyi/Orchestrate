@@ -219,6 +219,7 @@ public:
     bool addToolCommand(const ToolCommand &command, int *commandId = nullptr, QString *errorMessage = nullptr);
     bool replaceToolCommands(int toolId, const QList<ToolCommand> &commands, QString *errorMessage = nullptr);
 
+    void releaseIdleMemory();
     QString setting(const QString &key, const QString &fallback = QString()) const;
     bool setSetting(const QString &key, const QString &value, QString *errorMessage = nullptr);
 

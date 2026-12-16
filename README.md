@@ -6,7 +6,7 @@
 
 将下载的 ZIP 包完整解压到可写目录，运行 `Orchestrate.exe`。从其他发布渠道迁入前，请先[备份数据](docs/data-and-updates.md#更新与移动)。
 
-> **v1.4.1 更新**　两套内置风格换上了 4 秒的[星盘开场](docs/data-and-updates.md#主页与开场)。从 v1.4.0 升级无需迁移数据。从更早版本升级时，旧记录的正文和摘要会迁移到[独立页面](docs/data-and-updates.md#编辑记录)，请先[完整备份](docs/data-and-updates.md#完整备份与恢复)。
+> **v1.5.0 更新**　关闭到[轻量托盘](docs/data-and-updates.md#运行与托盘)后自动释放空闲页面和显示缓存。按 `Alt+X` 回到原来的模块，开启快捷剪贴板后还可用 `Alt+D` 单独唤起浮窗。从 v1.4.x 升级无需迁移数据。从更早版本升级前请先[完整备份](docs/data-and-updates.md#完整备份与恢复)。
 
 ## 从主页接着做昨天的事
 

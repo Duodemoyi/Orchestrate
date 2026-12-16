@@ -26,6 +26,7 @@ public:
     explicit UpdateWidget(QWidget *parent = nullptr, UpdateChecker *checker = nullptr);
     ~UpdateWidget() override;
     bool startInstaller(QString *error);
+    bool canUnload() const { return state_ == State::Idle || state_ == State::Available; }
     void startAutomaticChecks();
 
 signals:

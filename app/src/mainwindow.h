@@ -11,6 +11,11 @@
 class QAction;
 class ContentWorkspace;
 class ClipboardPage;
+class ClipboardMonitor;
+class AutomationPage;
+class AutomationService;
+class UpdateChecker;
+class ProjectsPage;
 class DesktopNotificationService;
 class QuickClipboard;
 class ScreenOcr;
@@ -38,23 +43,28 @@ class MainWindow final : public QMainWindow
     Q_OBJECT
 
 public:
+    enum class StartMode { Normal, Tray };
     explicit MainWindow(QWidget *parent = nullptr, std::unique_ptr<AutoStart> autoStart = nullptr,
                         QNetworkAccessManager *skinNetwork = nullptr,
-                        std::function<std::optional<bool>()> readBatteryPower = {});
+                        std::function<std::optional<bool>()> readBatteryPower = {},
+                        StartMode mode = StartMode::Normal);
     ~MainWindow() override;
     bool ready() const { return database_.isOpen(); }
     bool mainWindowVisible() const;
+    bool lightweight() const { return ready() && !pageStack_; }
     std::shared_ptr<WorkspaceBackup> pendingRestore() const { return pendingRestore_; }
     void showMainWindow();
+    void setVisible(bool visible) override;
     bool showHome(QString *errorMessage = nullptr);
     WorkspacePage currentPage() const;
-    WorkspaceNavigator &workspaceNavigator() const { return *navigator_; }
+    WorkspaceNavigator &workspaceNavigator();
     WorkspaceRepository workspaceRepository() const;
     bool startupInProgress() const { return startupInProgress_; }
 
 protected:
     void closeEvent(QCloseEvent *event) override;
     void showEvent(QShowEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
 #ifdef Q_OS_WIN
     bool nativeEvent(const QByteArray &eventType, void *message, qintptr *result) override;
 #endif
@@ -63,6 +73,11 @@ private:
     void toggleMainWindow();
     void presentWindow();
     bool savePendingChanges();
+    void ensureWorkspace(bool coldStart = false);
+    void ensurePage(WorkspacePage page);
+    void prepareNativeWindow();
+    void clearWorkspace();
+    void releaseHiddenWorkspace();
     void buildUi();
     void buildNavigation();
     void applyAppearance(const QString &palette, const QString &layout);
@@ -70,8 +85,9 @@ private:
     void refreshBatteryPower();
     void openSkinManager(QWidget *source);
     void buildTray();
-    QuickClipboard &quickClipboard(ClipboardPage *page);
-    void finishClipboardUse(QWidget *source, ClipboardPage *page, bool paste, quint32 sequence);
+    void setupClipboard();
+    QuickClipboard &quickClipboard();
+    void finishClipboardUse(QWidget *source, bool paste, quint32 sequence);
     bool switchToPage(WorkspacePage page, bool confirmLeave = true, QString *errorMessage = nullptr);
     bool commitHomeNote(QString *errorMessage = nullptr);
     void toggleSidebar();
@@ -87,6 +103,25 @@ private:
     void scheduleMaintenance();
     bool maintenanceScheduled_ = false;
     AppDatabase database_;
+    // These services outlive the widget tree, including in tray-only startup.
+    ClipboardMonitor *clipboardMonitor_ = nullptr;
+    AutomationService *automationService_ = nullptr;
+    UpdateChecker *updateChecker_ = nullptr;
+    QTimer *releaseTimer_ = nullptr;
+    QTimer *pickerReleaseTimer_ = nullptr;
+    bool pasteOnUse_ = false;
+    std::array<QWidget *, WorkspacePageOrder.size()> modules_{};
+    QByteArray resumeGeometry_;
+    WorkspacePage resumePage_ = WorkspacePage::Home;
+    int resumeProject_ = 0;
+    int resumeTool_ = 0;
+    int settingsScroll_ = 0;
+    QString projectSearch_;
+    QString clipboardSearch_;
+    QString availableUpdate_;
+    ProjectsPage *projectsPage_ = nullptr;
+    AutomationPage *automationPage_ = nullptr;
+    ClipboardPage *clipboardPage_ = nullptr;
     std::unique_ptr<ImageMaintenance> imageMaintenance_;
     std::unique_ptr<AutoStart> autoStart_;
     NavigationSidebar *sidebar_ = nullptr;

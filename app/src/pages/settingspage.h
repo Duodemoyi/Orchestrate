@@ -7,6 +7,7 @@ class AutoStart;
 class GlobalShortcut;
 class SkinLibrary;
 class UpdateWidget;
+class UpdateChecker;
 class QComboBox;
 class QLabel;
 class QPushButton;
@@ -27,7 +28,8 @@ class SettingsPage final : public QScrollArea
     Q_OBJECT
 public:
     SettingsPage(AppDatabase &database, AutoStart &autoStart, SkinLibrary *skins,
-                 QList<GlobalShortcut *> shortcuts, bool background, bool closeToTray, QWidget *parent);
+                 QList<GlobalShortcut *> shortcuts, bool background, bool closeToTray, QWidget *parent,
+                 UpdateChecker *checker = nullptr);
     UpdateWidget *updates() const { return updateWidget_; }
     void focusUpdates();
     void refreshAutoStartSettings(const QString &error = {});

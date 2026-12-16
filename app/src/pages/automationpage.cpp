@@ -197,11 +197,11 @@ QWidget *makeCommandRow(const AppDatabase::ToolCommand &command, QWidget *parent
 
 } // namespace
 
-AutomationPage::AutomationPage(AppDatabase *database, QWidget *parent)
+AutomationPage::AutomationPage(AppDatabase *database, QWidget *parent, AutomationService *service, int restoredTool)
     : QWidget(parent)
     , database_(database)
 {
-    service_ = new AutomationService(database, this);
+    service_ = service ? service : new AutomationService(database, this);
     connect(service_, &AutomationService::desktopNotificationRequested, this, &AutomationPage::desktopNotificationRequested);
     connect(service_, &AutomationService::errorOccurred, this, &AutomationPage::showError);
     connect(service_, &AutomationService::stateLoading, this, [this](int id, const QString &channel) {
@@ -508,9 +508,12 @@ AutomationPage::AutomationPage(AppDatabase *database, QWidget *parent)
     connect(deleteToolButton_, &QPushButton::clicked, this, &AutomationPage::deleteTool);
     connect(commandList_, &QListWidget::itemActivated, this, &AutomationPage::runCommand);
 
-    service_->syncBuiltinTools();
-    loadAll();
-    refreshAllStates();
+    // A resident service has already synchronized tools and started state reads.
+    if (!service) service_->syncBuiltinTools();
+    restoringTool_ = restoredTool > 0;
+    loadAll(restoredTool);
+    restoringTool_ = false;
+    if (!service) refreshAllStates();
 }
 
 QString AutomationPage::ungroupedName() const
@@ -922,7 +925,7 @@ void AutomationPage::loadToolDetails(int toolId)
     } else {
         renderStateMessage(QStringLiteral("读取中"), QStringLiteral("loading"), QStringLiteral("正在读取当前状态…"));
     }
-    service_->refreshStateForTool(tool.id);
+    if (!restoringTool_) service_->refreshStateForTool(tool.id);
 }
 
 void AutomationPage::updateCommandRowMetrics()

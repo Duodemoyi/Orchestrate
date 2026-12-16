@@ -34,7 +34,7 @@ private slots:
         QVERIFY(development.setEnabled(true, &error));
         QSettings registration(path, QSettings::IniFormat);
         QCOMPARE(registration.value(productionName).toString(),
-                 QStringLiteral("\"") + QDir::toNativeSeparators(QStringLiteral("E:/Apps/Orchestrate.exe")) + '"');
+                 QStringLiteral("\"") + QDir::toNativeSeparators(QStringLiteral("E:/Apps/Orchestrate.exe")) + "\" --tray");
         QSettings approval(approvalPath, QSettings::IniFormat);
         const QByteArray disabled = QByteArray::fromHex("030000000000000000000000");
         approval.setValue(productionName, disabled);
@@ -87,7 +87,7 @@ private slots:
         QString error;
         QVERIFY2(startup.setEnabled(true, &error), qPrintable(error));
         other.sync();
-        QCOMPARE(other.value(name).toString(), '"' + QDir::toNativeSeparators(executable) + '"');
+        QCOMPARE(other.value(name).toString(), '"' + QDir::toNativeSeparators(executable) + "\" --tray");
         AutoStart reopened(store(path), nullptr, executable);
         QVERIFY(reopened.state().enabled);
         AutoStart moved(store(path), nullptr, QStringLiteral("D:/New Folder/Orchestrate.exe"));
@@ -151,7 +151,7 @@ private slots:
         QVERIFY(owner.setEnabled(true, &error));
         registration.sync();
         QVERIFY(!registration.contains("Orchestrate"));
-        QCOMPARE(registration.value(AutoStart::entryNameForExecutable(ownerPath)).toString(), command);
+        QCOMPARE(registration.value(AutoStart::entryNameForExecutable(ownerPath)).toString(), command + " --tray");
         QVERIFY(other.state().enabled);
         QVERIFY(owner.setEnabled(false, &error));
         QVERIFY(other.state().enabled);
@@ -283,7 +283,7 @@ private slots:
         QVERIFY2(startup.setEnabled(true, &error), qPrintable(error));
         QVERIFY(startup.state().enabled);
         fixture.sync();
-        QCOMPARE(fixture.value("Run/" + name).toString(), QStringLiteral("\"C:\\测试 目录\\Orchestrate.exe\""));
+        QCOMPARE(fixture.value("Run/" + name).toString(), QStringLiteral("\"C:\\测试 目录\\Orchestrate.exe\" --tray"));
         fixture.setValue("Approval/" + name, QByteArray::fromHex("030000000000000000000000"));
         fixture.sync();
         QVERIFY(startup.state().disabledByWindows);

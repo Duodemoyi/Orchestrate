@@ -16,8 +16,10 @@ class WorkspaceSplitter;
 class ClipboardPage final : public QWidget {
     Q_OBJECT
 public:
-    explicit ClipboardPage(AppDatabase *database, QWidget *parent=nullptr);
+    explicit ClipboardPage(AppDatabase *database, QWidget *parent=nullptr, ClipboardMonitor *monitor=nullptr);
     bool pasteOnUse() const;
+    QString searchText() const;
+    void restoreSearch(const QString &text);
     ClipboardMonitor &monitor() const { return *monitor_; }
     void invalidateItems();
     void report(const QString &message);

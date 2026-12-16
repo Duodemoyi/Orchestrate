@@ -25,6 +25,7 @@ public:
     QString currentTabName() const;
 signals:
     void copied(quint32 clipboardSequence);
+    void dismissed();
 protected:
     void paintEvent(QPaintEvent *event) override;
     void changeEvent(QEvent *event) override;

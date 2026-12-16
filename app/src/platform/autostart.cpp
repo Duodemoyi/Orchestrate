@@ -9,6 +9,7 @@
 
 namespace {
 const QString legacyEntryName = QStringLiteral("Orchestrate");
+const QString trayArgument = QStringLiteral(" --tray");
 QString normalizedPath(const QString &path)
 {
     return QDir::cleanPath(QFileInfo(QDir::fromNativeSeparators(path)).absoluteFilePath()).toCaseFolded();
@@ -17,6 +18,7 @@ QString normalizedPath(const QString &path)
 QString executableFromCommand(QString command)
 {
     command = command.trimmed();
+    if (command.endsWith(trayArgument, Qt::CaseInsensitive)) command.chop(trayArgument.size());
     if (command.startsWith(QLatin1Char('"')) && command.endsWith(QLatin1Char('"')))
         command = command.mid(1, command.size() - 2);
     return command;
@@ -117,7 +119,10 @@ AutoStart::State AutoStart::state() const
     if (!result.enabled) return result;
 
     QStringList notices;
-    if (registered.compare(command_, Qt::CaseInsensitive) != 0)
+    // Existing explicit registrations without arguments remain valid until
+    // the user changes them. Reading the settings must never rewrite Run.
+    if (registered.compare(command_, Qt::CaseInsensitive) != 0
+        && registered.compare(command_ + trayArgument, Qt::CaseInsensitive) != 0)
         notices.append(QStringLiteral("启动项指向其他位置。若移动过程序，请关闭后重新开启以更新路径。"));
     if (approval_) {
         QSettings approvalStore(approval_->fileName(), approval_->format());
@@ -150,7 +155,7 @@ bool AutoStart::setEnabled(bool enabled, QString *error)
     }
     const bool ownedLegacy = ownsLegacyEntry(registration);
     if (ownedLegacy && !preserveLegacyApproval(error)) return false;
-    if (enabled) registration.setValue(entryName_, command_);
+    if (enabled) registration.setValue(entryName_, command_ + trayArgument);
     else registration.remove(entryName_);
     registration.sync();
     if (registration.status() == QSettings::NoError && ownedLegacy && ownsLegacyEntry(registration)) {

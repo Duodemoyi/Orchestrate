@@ -17,6 +17,7 @@
 #include "pages/recordbodypages.h"
 #include <QToolButton>
 #include "update/updatewidget.h"
+#include "update/updatechecker.h"
 #include "widgets/headingtextedit.h"
 #include "widgets/styledtitleedit.h"
 #include "workspacenavigator.h"
@@ -211,6 +212,130 @@ private slots:
         const auto path=qApp->applicationDirPath()+"/data";
         QVERIFY(QFileInfo(qApp->applicationDirPath()).fileName()=="workspace-navigation-test");
         QVERIFY(!QFileInfo::exists(path) || QDir(path).removeRecursively()); seed();
+    }
+
+    void lightweightRestoresPageAndKeepsServices() {
+        MainWindow window;
+        prepareWindow(window);
+        auto *release = window.findChild<QTimer *>("workspaceReleaseTimer");
+        auto *mainKey = window.findChild<GlobalShortcut *>("globalShortcut");
+        auto *service = window.findChild<AutomationService *>();
+        auto *checker = window.findChild<UpdateChecker *>();
+        auto *tray = window.findChild<QSystemTrayIcon *>();
+        QVERIFY(release && mainKey && service && checker && tray);
+        auto *filter = window.findChild<QLineEdit *>("clipboardSearch");
+        filter->setText(QStringLiteral("验收"));
+        window.findChildren<QPushButton *>("navButton").at(workspacePageIndex(WorkspacePage::Clipboard))->click();
+        window.hide();
+        QVERIFY(release->isSingleShot() && release->isActive());
+        QCOMPARE(release->interval(), 30000);
+        window.showMainWindow();
+        QVERIFY(!release->isActive());
+        QCOMPARE(window.findChild<QLineEdit *>("clipboardSearch"), filter);
+        window.showMinimized();
+        QVERIFY(!release->isActive());
+        window.showMainWindow();
+        for (int i = 0; i < TestSupport::repetitions(3, 40); ++i) {
+            QPointer<QWidget> old = window.centralWidget();
+            window.hide();
+            release->start(0);
+            QTRY_VERIFY(window.lightweight());
+            QVERIFY(!old && !window.centralWidget() && !window.isVisible());
+            QCOMPARE(window.findChild<AutomationService *>(), service);
+            QCOMPARE(window.findChild<UpdateChecker *>(), checker);
+            QCOMPARE(window.findChild<GlobalShortcut *>("globalShortcut"), mainKey);
+            if (i % 2) emit tray->activated(QSystemTrayIcon::Trigger);
+            else emit mainKey->activated();
+            QVERIFY(window.mainWindowVisible());
+            QCOMPARE(window.currentPage(), WorkspacePage::Clipboard);
+            QCOMPARE(window.findChild<QLineEdit *>("clipboardSearch")->text(), QStringLiteral("验收"));
+            QCOMPARE(window.findChildren<AutomationService *>().size(), 1);
+            QCOMPARE(window.findChildren<GlobalShortcut *>().size(), 3);
+            QCOMPARE(window.findChildren<QPushButton *>("navButton").size(), 5);
+        }
+        window.hide();
+        release->start(0);
+        QTRY_VERIFY(window.lightweight());
+        window.findChild<QAction *>("viewUpdateAction")->trigger();
+        QCOMPARE(window.currentPage(), WorkspacePage::Settings);
+        QVERIFY(window.mainWindowVisible());
+    }
+
+    void runningToolAndNotificationSurviveUnload() {
+        AppDatabase db;
+        QVERIFY(db.open());
+        AppDatabase::AutomationTool tool;
+        tool.name = QStringLiteral("托盘测试");
+        tool.externalId = "tray-worker";
+        tool.targetType = "windows-local";
+        tool.registrationPath = "tray-worker.json";
+        tool.workingDirectory = qApp->applicationDirPath();
+        AppDatabase::ToolCommand command;
+        command.name = QStringLiteral("输出测试结果");
+        command.executable = qApp->applicationFilePath();
+        command.arguments = {"--tray-worker"};
+        int id = 0;
+        QString error;
+        QVERIFY2(db.saveAutomationTool(tool, {command}, &id, &error), qPrintable(error));
+        MainWindow window;
+        prepareWindow(window);
+        auto *service = window.findChild<AutomationService *>();
+        QVERIFY(service && service->findTool(id, &tool));
+        const auto commands = db.toolCommands(id);
+        QCOMPARE(commands.size(), 1);
+        const auto identity = ToolIdentity::fromTool(tool);
+        QVERIFY(db.setCommandNotificationPreference({identity, commands.first().stableKey}, true));
+        QSignalSpy notices(service, &AutomationService::desktopNotificationRequested);
+        service->run(tool, db.toolCommands(id).first(), {});
+        QVERIFY(service->hasRunningCommands());
+        window.hide();
+        window.findChild<QTimer *>("workspaceReleaseTimer")->start(0);
+        QTRY_VERIFY(window.lightweight());
+        QVERIFY(!window.findChild<AutomationPage *>());
+        QTRY_COMPARE_WITH_TIMEOUT(notices.size(), 1, 10000);
+        QVERIFY(window.lightweight() && !service->hasRunningCommands());
+        QVERIFY(service->records().value(id).output.contains("completed-in-tray"));
+        QWidget *popup = nullptr;
+        for (auto *top : QApplication::topLevelWidgets())
+            if (top->objectName() == "taskNotification" && top->isVisible()) popup = top;
+        QVERIFY(popup);
+        QTest::mouseClick(popup, Qt::LeftButton);
+        QTRY_VERIFY(window.mainWindowVisible());
+        QCOMPARE(window.currentPage(), WorkspacePage::Tools);
+        QCOMPARE(window.findChild<AutomationPage *>()->currentToolId(), id);
+        QVERIFY(window.findChild<QPlainTextEdit *>("runOutput")->toPlainText().contains("completed-in-tray"));
+        QVERIFY(!window.findChild<ClipboardPage *>());
+        QCOMPARE(notices.size(), 1);
+    }
+
+    void hiddenEditorKeepsUndoAndDraft() {
+        MainWindow window;
+        prepareWindow(window);
+        auto *projects = window.findChild<ProjectsPage *>();
+        window.findChildren<QPushButton *>("navButton").at(workspacePageIndex(WorkspacePage::Projects))->click();
+        auto *tree = projects->findChild<QTreeWidget *>("workRecordList");
+        auto *item = tree->topLevelItem(0);
+        QVERIFY(item);
+        tree->setCurrentItem(item);
+        emit tree->itemDoubleClicked(item, 0);
+        QPointer<CollaborationRecordDialog> editor = window.findChild<CollaborationRecordDialog *>();
+        QVERIFY(editor);
+        auto *body = editor->findChild<QPlainTextEdit *>();
+        QVERIFY(body);
+        const auto before = body->toPlainText();
+        body->insertPlainText("unsaved");
+        const auto draft = body->toPlainText();
+        QVERIFY(before != draft);
+        window.hide();
+        auto *release = window.findChild<QTimer *>("workspaceReleaseTimer");
+        release->start(0);
+        QTRY_VERIFY(!release->isActive());
+        QVERIFY(editor && !window.lightweight());
+        QVERIFY(!window.internalWinId());
+        window.showMainWindow();
+        QCOMPARE(body->toPlainText(), draft);
+        body->undo();
+        QCOMPARE(body->toPlainText(), before);
     }
 
     void appearanceControlsAlignAndPopupAppliesOnlyConfirmedChoice() {
@@ -1668,7 +1793,7 @@ static int runResourceProbe(QApplication &app) {
             {"widgets",QApplication::allWidgets().size()}}).toJson()); file.commit();
     };
     auto hide=[&] {
-        window.findChild<QAbstractButton *>("closeToTrayEnabled")->setChecked(true);
+        if (auto *toggle = window.findChild<QAbstractButton *>("closeToTrayEnabled")) toggle->setChecked(true);
         auto *tray=window.findChild<QSystemTrayIcon*>();
         if(tray && tray->isVisible())window.close(); else window.hide();
         if(window.isVisible())qFatal("probe did not hide");
@@ -1704,6 +1829,11 @@ static int runResourceProbe(QApplication &app) {
     return app.exec();
 }
 int main(int argc,char **argv) {
+    if (argc == 2 && QByteArray(argv[1]) == "--tray-worker") {
+        QThread::msleep(450);
+        QTextStream(stdout) << "completed-in-tray" << Qt::endl;
+        return 0;
+    }
     QApplication app(argc,argv); app.setApplicationName("WorkspaceNavigationTest"); app.setOrganizationName("OrchestrateTests");
     app.setApplicationDisplayName(QStringLiteral(ORCHESTRATE_APP_NAME));
     QStandardPaths::setTestModeEnabled(true); app.setStyle("Fusion");

@@ -34,6 +34,7 @@ public:
     bool closePage(const QString &key);
     bool closePrefix(const QString &prefix);
     bool closeAll();
+    bool hasContents() const { return !entries_.isEmpty(); }
     bool confirmLeaveCurrent();
     void setActivationGuard(std::function<bool()> guard);
     void back();

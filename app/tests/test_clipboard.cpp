@@ -246,6 +246,56 @@ private slots:
         QVERIFY(!dir.exists(orphan));
     }
 
+    void clipboardSurvivesWorkspaceUnload()
+    {
+        QVERIFY(db->setSetting("clipboard.monitor", "true"));
+        QVERIFY(db->setSetting("quick_clipboard_enabled", "true"));
+        MainWindow window;
+        window.showMainWindow();
+        auto *monitor = window.findChild<ClipboardMonitor *>();
+        auto *shortcut = window.findChild<GlobalShortcut *>("quickClipboard");
+        auto *release = window.findChild<QTimer *>("workspaceReleaseTimer");
+        QVERIFY(monitor && monitor->enabled() && shortcut && release);
+        QSignalSpy recorded(monitor, &ClipboardMonitor::recorded);
+        window.hide();
+        QVERIFY(release->isActive());
+        release->start(0);
+        QTRY_VERIFY(window.lightweight());
+        QVERIFY(!window.findChild<ClipboardPage *>());
+        QApplication::clipboard()->setText("tray-history");
+        QTRY_COMPARE(recorded.count(), 1);
+        QApplication::clipboard()->setText("next-history");
+        QTRY_COMPARE(recorded.count(), 2);
+        emit shortcut->activated();
+        QPointer<QuickClipboard> popup;
+        for (auto *top : QApplication::topLevelWidgets())
+            if ((popup = qobject_cast<QuickClipboard *>(top))) break;
+        QVERIFY(popup && popup->isVisible() && window.lightweight());
+        auto *list = popup->findChild<QListWidget *>();
+        QVERIFY(list);
+        QCOMPARE(list->count(), 2);
+        list->setCurrentRow(1);
+        emit list->itemClicked(list->currentItem());
+        QCOMPARE(QApplication::clipboard()->text(), QString("tray-history"));
+        QVERIFY(!popup->isVisible() && window.lightweight());
+        auto *expire = window.findChild<QTimer *>("pickerReleaseTimer");
+        QVERIFY(expire && expire->isActive());
+        emit shortcut->activated();
+        QVERIFY(popup->isVisible() && !expire->isActive());
+        emit shortcut->activated();
+        expire->start(0);
+        QTRY_VERIFY(!popup);
+        emit window.findChild<ScreenOcr *>()->recognized(QStringLiteral("托盘识字"));
+        QVERIFY(window.lightweight());
+        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("托盘识字"));
+        window.showMainWindow();
+        QVERIFY(!window.findChild<ClipboardPage *>());
+        window.findChildren<QPushButton *>("navButton").at(workspacePageIndex(WorkspacePage::Clipboard))->click();
+        QVERIFY(window.findChild<ClipboardPage *>());
+        QCOMPARE(&window.findChild<ClipboardPage *>()->monitor(), monitor);
+        QCOMPARE(window.findChildren<ClipboardMonitor *>().size(), 1);
+    }
+
     void quickClipboardCyclesTabsAndCopiesFromTray()
     {
         auto older = item("上一条历史"), recent = item("最近复制");

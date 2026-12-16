@@ -26,11 +26,16 @@
 #include "ui/workspacebackground.h"
 #include "imagemaintenance.h"
 #include "update/updatewidget.h"
+#include "update/updatechecker.h"
+#include "widgets/personalnoteeditor.h"
 #include "workspacenavigator.h"
 #include "data/workspacerepository.h"
 
 #include <QAction>
 #include <QPixmap>
+#include <QPixmapCache>
+#include <QScrollBar>
+#include <QThread>
 #include <QApplication>
 #include <QCloseEvent>
 #include <QDebug>
@@ -84,7 +89,7 @@ std::optional<bool> systemBatteryPower()
 } // namespace
 
 MainWindow::MainWindow(QWidget *parent, std::unique_ptr<AutoStart> autoStart, QNetworkAccessManager *skinNetwork,
-                       std::function<std::optional<bool>()> readBatteryPower)
+                       std::function<std::optional<bool>()> readBatteryPower, StartMode mode)
     : QMainWindow(parent), autoStart_(autoStart ? std::move(autoStart) : std::make_unique<AutoStart>()),
       readBatteryPower_(readBatteryPower ? std::move(readBatteryPower) : systemBatteryPower)
 {
@@ -179,10 +184,72 @@ MainWindow::MainWindow(QWidget *parent, std::unique_ptr<AutoStart> autoStart, QN
     backgroundEnabled_ = savedBackground == "on" || savedBackground == "system" || savedBackground == "eco";
     if (savedBackground != "on" && savedBackground != "off")
         database_.setSetting(BackgroundSetting, backgroundEnabled_ ? QStringLiteral("on") : QStringLiteral("off"));
+    buildTray();
+    setupClipboard();
+    releaseTimer_ = new QTimer(this);
+    releaseTimer_->setObjectName("workspaceReleaseTimer");
+    releaseTimer_->setSingleShot(true);
+    connect(releaseTimer_, &QTimer::timeout, this, &MainWindow::releaseHiddenWorkspace);
+
+    updateChecker_ = new UpdateChecker({}, nullptr, this);
+    connect(updateChecker_, &UpdateChecker::releaseChanged, this, [this] {
+        setAvailableUpdate(updateChecker_->hasUpdate() ? updateChecker_->release().tag : QString());
+    });
+    connect(updateChecker_, &UpdateChecker::notificationRequested, this, [this](const QString &tag) {
+        if (trayIcon_->isVisible() && QSystemTrayIcon::supportsMessages())
+            trayIcon_->showMessage(QStringLiteral("%1 有新版本").arg(QApplication::applicationDisplayName()),
+                QStringLiteral("%1 已发布。打开“设置 → 版本与更新”查看说明并下载。").arg(tag),
+                QSystemTrayIcon::Information, 8000);
+    });
+    updateChecker_->start();
+    if (mode == StartMode::Tray && trayIcon_->isVisible()) {
+        database_.releaseIdleMemory();
+        return;
+    }
+    ensureWorkspace(true);
+}
+
+void MainWindow::ensureWorkspace(bool coldStart)
+{
+    if (!ready()) return;
+    if (pageStack_) {
+        if (!resumeGeometry_.isEmpty()) prepareNativeWindow();
+        return;
+    }
     refreshBatteryPower();
     buildUi();
     updateBackground();
     updateSidebarAppearance(database_.setting(QStringLiteral("sidebar_collapsed"), QStringLiteral("false")) == QStringLiteral("true"));
+    prepareNativeWindow();
+    if (!automationService_) {
+        automationService_ = new AutomationService(&database_, this);
+        connect(automationService_, &AutomationService::desktopNotificationRequested, this,
+                [this](const RunNotification &notification) {
+            if (!automationPage_) desktopNotifications_->dispatch(notification);
+        });
+        connect(automationService_, &AutomationService::errorOccurred, this, [this](const QString &message) {
+            if (!automationPage_) statusBar()->showMessage(message, 10000);
+        });
+        automationService_->syncBuiltinTools();
+        automationService_->refreshAllStates();
+    }
+    navigator_ = std::make_unique<WorkspaceNavigator>(&database_,
+        [this] { ensurePage(WorkspacePage::Projects); return projectsPage_; },
+        [this] { ensurePage(WorkspacePage::Tools); return automationPage_; },
+        [this](WorkspacePage target, QString *error) { return switchToPage(target, true, error); });
+
+    // Cold launch prepares the modules underneath the splash. A tray wake has
+    // no splash to hide that cost, so only build the requested module.
+    if (coldStart) {
+        for (const auto page : WorkspacePageOrder) ensurePage(page);
+    }
+    switchToPage(resumePage_, false);
+    QWidget::setTabOrder(sidebarToggleButton_, navigationButtons_.first());
+    setAvailableUpdate(availableUpdate_);
+}
+
+void MainWindow::prepareNativeWindow()
+{
 #ifdef Q_OS_WIN
     if (QApplication::platformName() == QStringLiteral("windows")) {
         // Dedicate the caption to window controls while Qt keeps the window
@@ -204,22 +271,96 @@ MainWindow::MainWindow(QWidget *parent, std::unique_ptr<AutoStart> autoStart, QN
         header->layout()->setContentsMargins(margins);
     }
 #endif
-    buildTray();
-    switchToPage(WorkspacePage::Home);
+    if (!resumeGeometry_.isEmpty()) restoreGeometry(std::exchange(resumeGeometry_, {}));
+}
+
+void MainWindow::setVisible(bool visible)
+{
+    if (visible) ensureWorkspace();
+    QMainWindow::setVisible(visible);
+}
+
+WorkspaceNavigator &MainWindow::workspaceNavigator()
+{
+    ensureWorkspace();
+    return *navigator_;
 }
 
 MainWindow::~MainWindow()
 {
     imageMaintenance_.reset();
     quickClipboard_.reset();
+    clearWorkspace();
+    delete std::exchange(automationService_, nullptr);
+    delete std::exchange(clipboardMonitor_, nullptr);
     delete std::exchange(screenOcr_, nullptr);
     delete std::exchange(skinLibrary_, nullptr);
+}
+
+void MainWindow::clearWorkspace()
+{
+    navigator_.reset();
+    modules_.fill(nullptr);
+    navigationButtons_.clear();
+    sidebarToggleButton_ = nullptr;
+    replayButton_ = nullptr;
+    homePage_ = nullptr;
+    projectsPage_ = nullptr;
+    automationPage_ = nullptr;
+    clipboardPage_ = nullptr;
     background_ = nullptr;
     sidebar_ = nullptr;
     pageStack_ = nullptr;
     settingsWorkspace_ = nullptr;
     settingsPage_ = nullptr;
     delete takeCentralWidget();
+}
+
+void MainWindow::hideEvent(QHideEvent *event)
+{
+    QMainWindow::hideEvent(event);
+    // Warm toggles (Alt+X and clipboard use) get a short grace period. Minimize
+    // keeps the taskbar window and must not discard its native surface.
+    if (releaseTimer_ && isHidden() && !allowQuit_ && !startupInProgress_)
+        releaseTimer_->start(30000);
+}
+
+void MainWindow::releaseHiddenWorkspace()
+{
+    if (!isHidden() || !pageStack_ || allowQuit_ || startupInProgress_ || findChild<StartupSplash *>()
+        || QApplication::activeModalWidget() || QApplication::activePopupWidget()
+        || QThread::currentThread()->loopLevel() > 1) return;
+
+    // Never run a leave guard from a timer. Even a saved editor may have a
+    // selection or undo history. Detached content still belongs to its workspace.
+    const auto canUnload = [this] {
+        if ((homePage_ && homePage_->noteEditor()->isEditing())
+            || (automationPage_ && automationPage_->readingManifest())
+            || (projectsPage_ && projectsPage_->openingDirectory())
+            || (settingsPage_ && !settingsPage_->updates()->canUnload())) return false;
+        for (auto *workspace : findChildren<ContentWorkspace *>())
+            if (workspace->hasContents()) return false;
+        return true;
+    };
+    for (auto *child : findChildren<QDialog *>())
+        if (child->isWindow() && child->isVisible()) return;
+    resumeGeometry_ = saveGeometry();
+    if (canUnload()) {
+        resumePage_ = currentPage();
+        if (projectsPage_) {
+            resumeProject_ = projectsPage_->currentProjectId();
+            projectSearch_ = projectsPage_->searchText();
+        }
+        if (automationPage_) resumeTool_ = automationPage_->currentToolId();
+        if (settingsPage_) settingsScroll_ = settingsPage_->verticalScrollBar()->value();
+        if (clipboardPage_) clipboardSearch_ = clipboardPage_->searchText();
+        clearWorkspace();
+    }
+    // Release the backing store even if an editor pins the widget tree.
+    // An independent dialog above must retain its native owner.
+    if (testAttribute(Qt::WA_WState_Created)) destroy();
+    QPixmapCache::clear();
+    database_.releaseIdleMemory();
 }
 
 WorkspaceRepository MainWindow::workspaceRepository() const
@@ -359,6 +500,7 @@ void MainWindow::refreshBatteryPower()
 
 void MainWindow::showEvent(QShowEvent *event)
 {
+    if (releaseTimer_) releaseTimer_->stop();
     refreshBatteryPower();
     QMainWindow::showEvent(event);
     scheduleMaintenance();
@@ -405,8 +547,9 @@ void MainWindow::buildTray()
     const QString appName = QApplication::applicationDisplayName();
     trayIcon_ = new QSystemTrayIcon(QApplication::windowIcon(), this);
     desktopNotifications_ = std::make_unique<DesktopNotificationService>(this, [this](const RunNotification &notice) {
-        if (!navigator_ || startupInProgress_) return;
+        if (startupInProgress_) return;
         showMainWindow();
+        if (!navigator_) return;
         QString error;
         const auto tools = database_.automationTools(0, &error);
         if (error.isEmpty()) {
@@ -448,101 +591,31 @@ void MainWindow::buildTray()
     }
 }
 
-bool MainWindow::switchToPage(WorkspacePage page, bool confirmLeave, QString *errorMessage)
+void MainWindow::ensurePage(WorkspacePage page)
 {
-    if (errorMessage) errorMessage->clear();
-    if (!pageStack_) return false;
-
-    if (pageStack_->count() == 0) {
-        const auto addWorkspace = [this](QWidget *root, WorkspacePage page) {
-            auto *workspace = new ContentWorkspace(root, pageStack_);
-            pageStack_->addWidget(workspace);
-            workspace->setActivationGuard([this, workspace] {
-                auto *current = qobject_cast<ContentWorkspace *>(pageStack_->currentWidget());
-                return !current || current == workspace || current->confirmLeaveCurrent();
-            });
-            connect(workspace, &ContentWorkspace::activationRequested, this,
-                    [this, page] { switchToPage(page, false); });
-            return workspace;
-        };
-
+    auto &module = modules_.at(workspacePageIndex(page));
+    if (module) return;
+    const auto addWorkspace = [this, page](QWidget *root) {
+        auto *workspace = new ContentWorkspace(root, pageStack_);
+        workspace->setActivationGuard([this, workspace] {
+            auto *current = qobject_cast<ContentWorkspace *>(pageStack_->currentWidget());
+            return !current || current == workspace || current->confirmLeaveCurrent();
+        });
+        connect(workspace, &ContentWorkspace::activationRequested, this,
+                [this, page] { switchToPage(page, false); });
+        return workspace;
+    };
+    switch (page) {
+    case WorkspacePage::Home: {
         homePage_ = new HomePage(&database_, pageStack_);
-        pageStack_->addWidget(homePage_);
+        module = homePage_;
 
-        auto *projectsPage = new ProjectsPage(&database_, pageStack_);
-        addWorkspace(projectsPage, WorkspacePage::Projects);
-
-        auto *automationPage = new AutomationPage(&database_, pageStack_);
-        connect(automationPage, &AutomationPage::desktopNotificationRequested, this,
-                [this, automationPage](const RunNotification &notification) {
-            if (!desktopNotifications_
-                || desktopNotifications_->dispatch(notification) == NotificationDispatchStatus::Unavailable) {
-                automationPage->reportNotificationUnavailable();
-            }
+        homePage_->bindQuickActions(clipboardShortcut_, ocrShortcut_, clipboardMonitor_);
+        connect(homePage_, &HomePage::exampleToolRequested, this, [this] {
+            ensurePage(WorkspacePage::Tools);
+            automationPage_->importExample();
         });
-        pageStack_->addWidget(automationPage);
-
-        auto *clipboardPage = new ClipboardPage(&database_, pageStack_);
-        addWorkspace(clipboardPage, WorkspacePage::Clipboard);
-        ClipboardPaste::setTrackingEnabled(clipboardPage->pasteOnUse());
-        connect(clipboardPage, &ClipboardPage::pasteOnUseChanged, this, &ClipboardPaste::setTrackingEnabled);
-        connect(clipboardPage, &ClipboardPage::hideRequested, this,
-                [this, clipboardPage](bool paste, quint32 sequence) {
-            finishClipboardUse(this, clipboardPage, paste, sequence);
-        });
-        connect(screenOcr_, &ScreenOcr::recognized, this, [this, clipboardPage](const QString &text) {
-            int historyId = 0;
-            QString message;
-            const bool copied = clipboardPage->monitor().copyText(text, &message, nullptr, &historyId);
-            quickClipboard(clipboardPage).openAtCursor(text, historyId, message, copied);
-        });
-        connect(clipboardShortcut_, &GlobalShortcut::activated, this, [this, clipboardPage] {
-            if (QApplication::activeModalWidget() || screenOcr_->selecting() || ocrCaptureTimer_->isActive()) return;
-            auto &picker = quickClipboard(clipboardPage);
-            if (picker.isVisible()) picker.hide();
-            else {
-                if (screenOcr_->recognizing()) screenOcr_->cancel();
-                ClipboardPaste::rememberCurrentTarget(ClipboardPaste::Target::ShortcutOrigin);
-                picker.openAtCursor();
-            }
-        });
-        connect(clipboardShortcut_, &GlobalShortcut::statusChanged, this, [this] {
-            if (!clipboardShortcut_->enabled() && quickClipboard_ && !quickClipboard_->openedFromOcr())
-                quickClipboard_->hide();
-        });
-
-        settingsPage_ = new SettingsPage(database_, *autoStart_, skinLibrary_,
-            {globalShortcut_, ocrShortcut_, clipboardShortcut_}, backgroundEnabled_, closeToTray_, pageStack_);
-        settingsPage_->setOnBattery(onBattery_);
-        connect(settingsPage_, &SettingsPage::backupRequested, this, [this] { transferWorkspace(false); });
-        connect(settingsPage_, &SettingsPage::restoreRequested, this, [this] { transferWorkspace(true); });
-        connect(settingsPage_, &SettingsPage::appearanceChanged, this, &MainWindow::applyAppearance);
-        connect(settingsPage_, &SettingsPage::manageSkinsRequested, this, &MainWindow::openSkinManager);
-        connect(settingsPage_, &SettingsPage::previewRequested, this, [this] {
-            if (desktopNotifications_) desktopNotifications_->preview();
-        });
-        connect(settingsPage_, &SettingsPage::backgroundChanged, this, [this](bool enabled) {
-            backgroundEnabled_ = enabled;
-            updateBackground();
-        });
-        connect(settingsPage_, &SettingsPage::closeToTrayChanged, this, [this](bool enabled) { closeToTray_ = enabled; });
-        connect(settingsPage_->updates(), &UpdateWidget::installRequested, this, &MainWindow::installUpdate);
-        connect(settingsPage_->updates(), &UpdateWidget::updateAvailableChanged, this, &MainWindow::setAvailableUpdate);
-        connect(settingsPage_->updates(), &UpdateWidget::updateNotificationRequested, this, [this](const QString &tag) {
-            if (trayIcon_ && trayIcon_->isVisible() && QSystemTrayIcon::supportsMessages())
-                trayIcon_->showMessage(QStringLiteral("%1 有新版本").arg(QApplication::applicationDisplayName()),
-                    QStringLiteral("%1 已发布。打开“设置 → 版本与更新”查看说明并下载。").arg(tag),
-                    QSystemTrayIcon::Information, 8000);
-        });
-        settingsWorkspace_ = addWorkspace(settingsPage_, WorkspacePage::Settings);
-        settingsWorkspace_->setObjectName(QStringLiteral("settingsWorkspace"));
-
-        navigator_ = std::make_unique<WorkspaceNavigator>(
-            &database_, projectsPage, automationPage,
-            [this](WorkspacePage target, QString *error) { return switchToPage(target, true, error); });
-        homePage_->bindQuickActions(clipboardShortcut_, ocrShortcut_, &clipboardPage->monitor());
-        connect(homePage_, &HomePage::exampleToolRequested, automationPage, &AutomationPage::importExample);
-        connect(homePage_, &HomePage::demoRecordRequested, this, [this, projectsPage] {
+        connect(homePage_, &HomePage::demoRecordRequested, this, [this] {
             AppDatabase::WorkRecord record;
             QString error;
             if (!DemoRecord::importRecord(database_, &record, &error)
@@ -550,7 +623,7 @@ bool MainWindow::switchToPage(WorkspacePage page, bool confirmLeave, QString *er
                 homePage_->showNavigationError(error);
                 return;
             }
-            projectsPage->openRecord(record.id);
+            projectsPage_->openRecord(record.id);
         });
         connect(homePage_, &HomePage::projectOpenRequested, this, [this](int projectId) {
             QString error;
@@ -568,30 +641,95 @@ bool MainWindow::switchToPage(WorkspacePage page, bool confirmLeave, QString *er
             QString error;
             if (!switchToPage(target, true, &error)) homePage_->showNavigationError(error);
         });
+        break;
+    }
+    case WorkspacePage::Projects: {
+        auto *projectsPage = projectsPage_ = new ProjectsPage(&database_, pageStack_);
+        if (resumeProject_ && projectsPage->currentProjectId() != resumeProject_)
+            projectsPage->showProjectOverview(resumeProject_);
+        if (!projectSearch_.isEmpty()) projectsPage->restoreSearch(projectSearch_);
+        module = addWorkspace(projectsPage);
+
         connect(projectsPage, &ProjectsPage::projectOpenRequested, this, [this](int projectId) {
             QString error;
             navigator_->openProject(projectId, AccessOrigin::UserOpen, &error);
             if (!error.isEmpty()) statusBar()->showMessage(error, 10000);
         });
+        connect(projectsPage, &ProjectsPage::homeRequested, this, [this] { showHome(); });
+        break;
+    }
+    case WorkspacePage::Tools: {
+        auto *automationPage = automationPage_ = new AutomationPage(&database_, pageStack_, automationService_, resumeTool_);
+        connect(automationPage, &AutomationPage::desktopNotificationRequested, this,
+                [this, automationPage](const RunNotification &notification) {
+            if (desktopNotifications_->dispatch(notification) == NotificationDispatchStatus::Unavailable)
+                automationPage->reportNotificationUnavailable();
+        });
+        module = automationPage;
+
         connect(automationPage, &AutomationPage::toolOpenRequested, this,
                 [this](const ToolIdentity &identity) {
             QString error;
             navigator_->openTool(identity, AccessOrigin::UserOpen, &error);
             if (!error.isEmpty()) statusBar()->showMessage(error, 10000);
         });
-        connect(projectsPage, &ProjectsPage::homeRequested, this, [this] { showHome(); });
         connect(automationPage, &AutomationPage::homeRequested, this, [this] { showHome(); });
-
-        QWidget::setTabOrder(sidebarToggleButton_, navigationButtons_.first());
-        settingsPage_->updates()->startAutomaticChecks();
+        break;
     }
+    case WorkspacePage::Clipboard: {
+        auto *clipboardPage = clipboardPage_ = new ClipboardPage(&database_, pageStack_, clipboardMonitor_);
+        module = addWorkspace(clipboardPage);
+        if (!clipboardSearch_.isEmpty()) clipboardPage->restoreSearch(clipboardSearch_);
+        connect(clipboardPage, &ClipboardPage::pasteOnUseChanged, this, [this](bool enabled) {
+            pasteOnUse_ = enabled;
+            ClipboardPaste::setTrackingEnabled(enabled);
+        });
+        connect(clipboardPage, &ClipboardPage::hideRequested, this, [this](bool paste, quint32 sequence) {
+            finishClipboardUse(this, paste, sequence);
+        });
+        break;
+    }
+    case WorkspacePage::Settings: {
+        settingsPage_ = new SettingsPage(database_, *autoStart_, skinLibrary_,
+            {globalShortcut_, ocrShortcut_, clipboardShortcut_}, backgroundEnabled_, closeToTray_, pageStack_, updateChecker_);
+        settingsPage_->setOnBattery(onBattery_);
+        connect(settingsPage_, &SettingsPage::backupRequested, this, [this] { transferWorkspace(false); });
+        connect(settingsPage_, &SettingsPage::restoreRequested, this, [this] { transferWorkspace(true); });
+        connect(settingsPage_, &SettingsPage::appearanceChanged, this, &MainWindow::applyAppearance);
+        connect(settingsPage_, &SettingsPage::manageSkinsRequested, this, &MainWindow::openSkinManager);
+        connect(settingsPage_, &SettingsPage::previewRequested, this, [this] {
+            if (desktopNotifications_) desktopNotifications_->preview();
+        });
+        connect(settingsPage_, &SettingsPage::backgroundChanged, this, [this](bool enabled) {
+            backgroundEnabled_ = enabled;
+            updateBackground();
+        });
+        connect(settingsPage_, &SettingsPage::closeToTrayChanged, this, [this](bool enabled) { closeToTray_ = enabled; });
+        connect(settingsPage_->updates(), &UpdateWidget::installRequested, this, &MainWindow::installUpdate);
+        connect(settingsPage_->updates(), &UpdateWidget::updateAvailableChanged, this, &MainWindow::setAvailableUpdate);
+        module = settingsWorkspace_ = addWorkspace(settingsPage_);
+        settingsWorkspace_->setObjectName(QStringLiteral("settingsWorkspace"));
+
+        if (settingsScroll_ > 0) QTimer::singleShot(0, settingsPage_, [this] {
+            settingsPage_->verticalScrollBar()->setValue(settingsScroll_);
+        });
+        break;
+    }
+    }
+    pageStack_->addWidget(module);
+}
+
+bool MainWindow::switchToPage(WorkspacePage page, bool confirmLeave, QString *errorMessage)
+{
+    if (errorMessage) errorMessage->clear();
+    if (!pageStack_) return false;
 
     const int index = workspacePageIndex(page);
-    if (index < 0 || index >= pageStack_->count()) {
+    if (index < 0) {
         if (errorMessage) *errorMessage = QStringLiteral("目标工作页无效。");
         return false;
     }
-    if (index != pageStack_->currentIndex()) {
+    if (!modules_[index] || modules_[index] != pageStack_->currentWidget()) {
         if (currentPage() == WorkspacePage::Home && !commitHomeNote(errorMessage)) return false;
         if (confirmLeave) {
             auto *workspace = qobject_cast<ContentWorkspace *>(pageStack_->currentWidget());
@@ -601,7 +739,8 @@ bool MainWindow::switchToPage(WorkspacePage page, bool confirmLeave, QString *er
             }
         }
     }
-    PageTransition::setCurrent(pageStack_, pageStack_->widget(index),
+    ensurePage(page);
+    PageTransition::setCurrent(pageStack_, modules_[index],
                                confirmLeave ? PageTransition::Direction::Module : PageTransition::Direction::Instant);
     if (page == WorkspacePage::Settings) settingsPage_->refreshAutoStartSettings();
     sidebar_->setActiveButton(navigationButtons_.at(index), confirmLeave);
@@ -610,14 +749,18 @@ bool MainWindow::switchToPage(WorkspacePage page, bool confirmLeave, QString *er
 
 WorkspacePage MainWindow::currentPage() const
 {
-    if (!pageStack_) return WorkspacePage::Home;
-    const int index = pageStack_->currentIndex();
-    if (index < 0 || index >= static_cast<int>(WorkspacePageOrder.size())) return WorkspacePage::Home;
-    return WorkspacePageOrder[static_cast<std::size_t>(index)];
+    if (!pageStack_) return resumePage_;
+    const auto current = pageStack_->currentWidget();
+    if (current) {
+        for (const auto page : WorkspacePageOrder)
+            if (modules_[workspacePageIndex(page)] == current) return page;
+    }
+    return resumePage_;
 }
 
 bool MainWindow::showHome(QString *errorMessage)
 {
+    ensureWorkspace();
     return switchToPage(WorkspacePage::Home, true, errorMessage);
 }
 
@@ -630,26 +773,70 @@ bool MainWindow::commitHomeNote(QString *errorMessage)
     return false;
 }
 
-QuickClipboard &MainWindow::quickClipboard(ClipboardPage *page)
+void MainWindow::setupClipboard()
 {
+    clipboardMonitor_ = new ClipboardMonitor(&database_, this);
+    pasteOnUse_ = database_.setting("clipboard.paste_on_use", "false") == "true";
+    ClipboardPaste::setTrackingEnabled(pasteOnUse_);
+    pickerReleaseTimer_ = new QTimer(this);
+    pickerReleaseTimer_->setObjectName("pickerReleaseTimer");
+    pickerReleaseTimer_->setSingleShot(true);
+    connect(pickerReleaseTimer_, &QTimer::timeout, this, [this] {
+        if (quickClipboard_ && !quickClipboard_->isVisible()) {
+            quickClipboard_.reset();
+            if (lightweight()) {
+                QPixmapCache::clear();
+                database_.releaseIdleMemory();
+            }
+        }
+    });
+    connect(screenOcr_, &ScreenOcr::recognized, this, [this](const QString &text) {
+        int historyId = 0;
+        QString message;
+        const bool copied = clipboardMonitor_->copyText(text, &message, nullptr, &historyId);
+        quickClipboard().openAtCursor(text, historyId, message, copied);
+    });
+    connect(clipboardShortcut_, &GlobalShortcut::activated, this, [this] {
+        if (QApplication::activeModalWidget() || screenOcr_->selecting() || ocrCaptureTimer_->isActive()) return;
+        auto &picker = quickClipboard();
+        if (picker.isVisible()) picker.hide();
+        else {
+            if (screenOcr_->recognizing()) screenOcr_->cancel();
+            ClipboardPaste::rememberCurrentTarget(ClipboardPaste::Target::ShortcutOrigin);
+            picker.openAtCursor();
+        }
+    });
+    connect(clipboardShortcut_, &GlobalShortcut::statusChanged, this, [this] {
+        if (!clipboardShortcut_->enabled() && quickClipboard_ && !quickClipboard_->openedFromOcr())
+            quickClipboard_->hide();
+    });
+}
+
+QuickClipboard &MainWindow::quickClipboard()
+{
+    pickerReleaseTimer_->stop();
     if (!quickClipboard_) {
-        quickClipboard_ = std::make_unique<QuickClipboard>(database_, page->monitor());
-        connect(quickClipboard_.get(), &QuickClipboard::copied, this, [this, page](quint32 sequence) {
-            page->invalidateItems();
-            finishClipboardUse(quickClipboard_.get(), page, page->pasteOnUse(), sequence);
+        quickClipboard_ = std::make_unique<QuickClipboard>(database_, *clipboardMonitor_);
+        connect(quickClipboard_.get(), &QuickClipboard::dismissed, this, [this] {
+            // The popup also owns the bounded, deferred paste handoff.
+            pickerReleaseTimer_->start(3000);
+        });
+        connect(quickClipboard_.get(), &QuickClipboard::copied, this, [this](quint32 sequence) {
+            if (clipboardPage_) clipboardPage_->invalidateItems();
+            finishClipboardUse(quickClipboard_.get(), pasteOnUse_, sequence);
         });
     }
     return *quickClipboard_;
 }
 
-void MainWindow::finishClipboardUse(QWidget *source, ClipboardPage *page, bool paste, quint32 sequence)
+void MainWindow::finishClipboardUse(QWidget *source, bool paste, quint32 sequence)
 {
     if (!paste) {
         source->hide();
         return;
     }
-    const auto report = [this, page](const QString &message) {
-        page->report(message);
+    const auto report = [this](const QString &message) {
+        if (clipboardPage_) clipboardPage_->report(message);
         if (trayIcon_ && trayIcon_->isVisible() && QSystemTrayIcon::supportsMessages())
             trayIcon_->showMessage(QStringLiteral("剪贴板"), message, QSystemTrayIcon::Information, 4000);
     };
@@ -669,13 +856,13 @@ void MainWindow::finishClipboardUse(QWidget *source, ClipboardPage *page, bool p
 
 void MainWindow::setAvailableUpdate(const QString &tag)
 {
-    const int settingsIndex = workspacePageIndex(WorkspacePage::Settings);
-    if (navigationButtons_.size() <= settingsIndex) return;
-    auto *settings = navigationButtons_.at(settingsIndex);
-    settings->setToolTip(tag.isEmpty() ? QStringLiteral("设置") : QStringLiteral("设置：有新版本 %1").arg(tag));
-    settings->setAccessibleName(settings->toolTip());
-    settings->setIcon(UiTheme::navigationIcon(tag.isEmpty() ? QStringLiteral("settings")
-                                                           : QStringLiteral("update-available")));
+    availableUpdate_ = tag;
+    if (auto *settings = navigationButtons_.value(workspacePageIndex(WorkspacePage::Settings))) {
+        settings->setToolTip(tag.isEmpty() ? QStringLiteral("设置") : QStringLiteral("设置：有新版本 %1").arg(tag));
+        settings->setAccessibleName(settings->toolTip());
+        settings->setIcon(UiTheme::navigationIcon(tag.isEmpty() ? QStringLiteral("settings")
+                                                               : QStringLiteral("update-available")));
+    }
     if (updateAction_) {
         updateAction_->setText(QStringLiteral("查看更新（%1）").arg(tag));
         updateAction_->setVisible(!tag.isEmpty());
@@ -689,7 +876,7 @@ void MainWindow::openUpdatesPage()
     if (!switchToPage(WorkspacePage::Settings)) return;
     if (!settingsWorkspace_ || pageStack_->currentWidget() != settingsWorkspace_) return;
     settingsWorkspace_->back();
-    QTimer::singleShot(0, this, [this] {
+    QTimer::singleShot(0, settingsPage_, [this] {
         if (pageStack_->currentWidget() != settingsWorkspace_ || !settingsWorkspace_->currentKey().isEmpty()) return;
         settingsPage_->focusUpdates();
     });
@@ -806,11 +993,9 @@ void MainWindow::quitApplication()
 
 void MainWindow::transferWorkspace(bool restore)
 {
-    for (auto *page : findChildren<AutomationPage *>()) {
-        if (page->hasRunningCommands()) {
-            QMessageBox::warning(this, QStringLiteral("工具正在运行"), QStringLiteral("请等待运行中的命令结束后再备份或恢复。"));
-            return;
-        }
+    if (automationService_ && automationService_->hasRunningCommands()) {
+        QMessageBox::warning(this, QStringLiteral("工具正在运行"), QStringLiteral("请等待运行中的命令结束后再备份或恢复。"));
+        return;
     }
     imageMaintenance_.reset();
     auto job = BackupDialog::run(this, restore);
@@ -823,11 +1008,9 @@ void MainWindow::transferWorkspace(bool restore)
 
 void MainWindow::installUpdate()
 {
-    for (auto *page : findChildren<AutomationPage *>()) {
-        if (page->hasRunningCommands()) {
-            QMessageBox::warning(this, QStringLiteral("暂时无法更新"), QStringLiteral("请等待运行中的工具命令结束后再安装更新。"));
-            return;
-        }
+    if (automationService_ && automationService_->hasRunningCommands()) {
+        QMessageBox::warning(this, QStringLiteral("暂时无法更新"), QStringLiteral("请等待运行中的工具命令结束后再安装更新。"));
+        return;
     }
     if (QMessageBox::question(this, QStringLiteral("安装更新"),
             QStringLiteral("安装更新将退出并重启 %1。引用本目录的计划任务会临时暂停，结束后恢复原状态。个人数据会保留；新版启动确认且任务恢复后，自动清理本次旧版备份及临时文件。失败或恢复未完成则保留恢复材料。\n\n是否继续？").arg(QApplication::applicationDisplayName()),
@@ -857,9 +1040,11 @@ void MainWindow::closeEvent(QCloseEvent *event)
     if (closeToTray_ && trayIcon_ && trayIcon_->isVisible() && !allowQuit_) {
         event->ignore();
         if (!commitHomeNote()) return;
-        auto *workspace = qobject_cast<ContentWorkspace *>(pageStack_->currentWidget());
+        auto *workspace = pageStack_ ? qobject_cast<ContentWorkspace *>(pageStack_->currentWidget()) : nullptr;
         if (workspace && !workspace->confirmLeaveCurrent()) return;
         hide();
+        // Leave the native close event before tearing down its window.
+        releaseTimer_->start(0);
         return;
     }
 

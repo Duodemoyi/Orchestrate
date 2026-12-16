@@ -1,4 +1,9 @@
+#include "mainwindow.h"
+#include "clipboard/clipboardcontent.h"
 #include "clipboard/clipboardmonitor.h"
+#include "pages/homepage.h"
+#include <QListWidget>
+#include <QSystemTrayIcon>
 #include "clipboard/quickclipboard.h"
 #include "data/appdatabase.h"
 #include "platform/globalshortcut.h"
@@ -176,6 +181,61 @@ private slots:
             QVERIFY(shortcut.isRegistered() && !available(key));
         }
         QVERIFY(available(key));
+    }
+
+    void trayOnlyStartupAndHotkeysSurviveNativeWindowDestruction()
+    {
+        if (!QSystemTrayIcon::isSystemTrayAvailable()) QSKIP("No native tray on this desktop.");
+        const auto letter = availableLetter(true);
+        if (!letter) QSKIP("No free shortcut pair on this desktop.");
+        QVERIFY(preparePortableFixture());
+        AppDatabase db;
+        QString error;
+        QVERIFY2(db.open(&error), qPrintable(error));
+        QVERIFY(db.setSetting("clipboard.monitor", "false"));
+        QVERIFY(db.setSetting("global_shortcut_enabled", "true"));
+        QVERIFY(db.setSetting("global_shortcut_binding", GlobalShortcut::text(QKeyCombination(Qt::AltModifier, *letter))));
+        QVERIFY(db.setSetting("quick_clipboard_enabled", "true"));
+        QVERIFY(db.setSetting("quick_clipboard_binding", GlobalShortcut::text(QKeyCombination(Qt::ControlModifier, *letter))));
+        AppDatabase::ClipboardItem entry;
+        QVERIFY(ClipboardContent::plainText("tray sample", &entry));
+        QVERIFY(db.captureClipboardItem(&entry, 100));
+
+        MainWindow window(nullptr, std::make_unique<AutoStart>(nullptr, nullptr, "test.exe"),
+                          nullptr, {}, MainWindow::StartMode::Tray);
+        QVERIFY(window.lightweight() && !window.internalWinId());
+        auto *main = window.findChild<GlobalShortcut *>("globalShortcut");
+        auto *quick = window.findChild<GlobalShortcut *>("quickClipboard");
+        QVERIFY(main && quick && main->isRegistered() && quick->isRegistered());
+        auto *tray = window.findChild<QSystemTrayIcon *>();
+        QVERIFY(tray && tray->isVisible());
+        QSize restoredSize;
+        for (int i = 0; i < 3; ++i) {
+            QSignalSpy opened(quick, &GlobalShortcut::activated);
+            QVERIFY(PostThreadMessageW(GetCurrentThreadId(), WM_HOTKEY, quick->id_, MAKELPARAM(MOD_CONTROL, *letter)));
+            QTRY_COMPARE(opened.count(), 1);
+            QuickClipboard *picker = nullptr;
+            for (auto *top : QApplication::topLevelWidgets())
+                if ((picker = qobject_cast<QuickClipboard *>(top))) break;
+            QVERIFY(picker && window.lightweight());
+            QVERIFY(picker->findChild<QListWidget *>()->count() > 0);
+            picker->hide();
+            QVERIFY(PostThreadMessageW(GetCurrentThreadId(), WM_HOTKEY, main->id_, MAKELPARAM(MOD_ALT, *letter)));
+            QTRY_VERIFY(window.mainWindowVisible());
+            if (i == 0) {
+                window.resize(1150, 750);
+                QCoreApplication::processEvents();
+                restoredSize = window.size();
+            } else {
+                QCOMPARE(window.size(), restoredSize);
+            }
+            QVERIFY(window.findChild<HomePage *>());
+            const auto hwnd = reinterpret_cast<HWND>(window.winId());
+            QVERIFY(!window.close());
+            QTRY_VERIFY(window.lightweight());
+            QVERIFY(!IsWindow(hwnd));
+            QVERIFY(tray->isVisible() && main->isRegistered() && quick->isRegistered());
+        }
     }
 
     void clipboardDefaultRegistersAndDispatches()

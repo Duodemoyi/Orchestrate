@@ -18,6 +18,9 @@ class ProjectsPage final : public QWidget
 public:
     explicit ProjectsPage(AppDatabase *database, QWidget *parent = nullptr);
     void openRecord(int recordId);
+    bool openingDirectory() const { return openingDirectory_; }
+    QString searchText() const;
+    void restoreSearch(const QString &text);
     bool showProjectOverview(int projectId, QString *errorMessage = nullptr);
     int currentProjectId() const { return current_.id; }
 

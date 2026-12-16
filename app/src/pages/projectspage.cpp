@@ -612,6 +612,10 @@ void ProjectsPage::saveExpandedFolders()
     database_->setSetting(expandedFoldersKey(current_.id), expanded.join(','));
 }
 
+QString ProjectsPage::searchText() const { return search_->text(); }
+
+void ProjectsPage::restoreSearch(const QString &text) { search_->setText(text); }
+
 void ProjectsPage::filterRecords()
 {
     const QSignalBlocker blocker(workList_);

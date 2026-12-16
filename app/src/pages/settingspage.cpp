@@ -63,7 +63,8 @@ void fillPaletteChoices(QComboBox *choice, const QList<SkinTheme> &installed)
 } // namespace
 
 SettingsPage::SettingsPage(AppDatabase &database, AutoStart &autoStart, SkinLibrary *skins,
-                           QList<GlobalShortcut *> shortcuts, bool background, bool closeToTray, QWidget *parent)
+                           QList<GlobalShortcut *> shortcuts, bool background, bool closeToTray, QWidget *parent,
+                           UpdateChecker *checker)
     : QScrollArea(parent), database_(database), autoStart_(autoStart), skinLibrary_(skins),
       backgroundEnabled_(background), closeToTray_(closeToTray)
 {
@@ -75,7 +76,7 @@ SettingsPage::SettingsPage(AppDatabase &database, AutoStart &autoStart, SkinLibr
     pageLayout->addWidget(makeRuntimeSection(page, shortcuts));
     pageLayout->addWidget(makeBackupSection(page));
 
-    updateWidget_ = new UpdateWidget(page);
+    updateWidget_ = new UpdateWidget(page, checker);
     updateWidget_->setAccessibleName(QStringLiteral("版本与更新"));
     updateWidget_->setFocusPolicy(Qt::ClickFocus);
     UiTheme::setSurface(updateWidget_, "content");
@@ -306,6 +307,7 @@ QFrame *SettingsPage::makeRuntimeSection(QWidget *parent, const QList<GlobalShor
     refreshAutoStartSettings();
 
     auto *trayToggle = SettingsForm::makeToggle(section, QStringLiteral("closeToTrayEnabled"), closeToTray_);
+    trayToggle->setToolTip(QStringLiteral("关闭后自动释放空闲界面，保留快捷键和后台任务。打开的内容页会保留。"));
     SettingsForm::addRow(*options, 3, QStringLiteral("关闭窗口时驻留托盘"), trayToggle);
     auto *trayStatus = SettingsForm::addStatus(*options, 4, QStringLiteral("closeToTrayStatus"), section);
     connect(trayToggle, &QPushButton::toggled, this, [this, trayToggle, trayStatus](bool enabled) {

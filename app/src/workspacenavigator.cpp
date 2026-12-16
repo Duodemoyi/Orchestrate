@@ -3,9 +3,9 @@
 #include "pages/automationpage.h"
 #include "pages/projectspage.h"
 
-WorkspaceNavigator::WorkspaceNavigator(AppDatabase *database, ProjectsPage *projects, AutomationPage *tools,
-                                       NavigatePage navigatePage)
-    : database_(database), projects_(projects), tools_(tools), navigatePage_(std::move(navigatePage))
+WorkspaceNavigator::WorkspaceNavigator(AppDatabase *database, std::function<ProjectsPage *()> projects,
+                                       std::function<AutomationPage *()> tools, NavigatePage navigatePage)
+    : database_(database), projects_(std::move(projects)), tools_(std::move(tools)), navigatePage_(std::move(navigatePage))
 {
 }
 
@@ -44,7 +44,7 @@ bool WorkspaceNavigator::openProject(int projectId, AccessOrigin origin, QString
     bool exists = false;
     for (const auto &project : projects) exists |= project.id == projectId;
     if (!exists) return removeConfirmedMissing(ref, QStringLiteral("项目不存在"), errorMessage);
-    if (!projects_->showProjectOverview(projectId, errorMessage)) return false;
+    if (!projects_()->showProjectOverview(projectId, errorMessage)) return false;
     if (!navigatePage_(WorkspacePage::Projects, errorMessage)) return false;
     return recordIfUserOpen(ref, origin, errorMessage);
 }
@@ -68,7 +68,7 @@ bool WorkspaceNavigator::openTool(const ToolIdentity &identity, AccessOrigin ori
         if (errorMessage) *errorMessage = QStringLiteral("工具身份不唯一，未改变当前页面或最近访问。");
         return false;
     }
-    if (!tools_->showToolOverview(identity, errorMessage)) return false;
+    if (!tools_()->showToolOverview(identity, errorMessage)) return false;
     if (!navigatePage_(WorkspacePage::Tools, errorMessage)) return false;
     return recordIfUserOpen(ref, origin, errorMessage);
 }

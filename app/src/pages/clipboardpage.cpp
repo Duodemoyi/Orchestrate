@@ -138,12 +138,12 @@ protected:
 };
 }
 
-ClipboardPage::ClipboardPage(AppDatabase *database, QWidget *parent)
+ClipboardPage::ClipboardPage(AppDatabase *database, QWidget *parent, ClipboardMonitor *monitor)
     : QWidget(parent),database_(database)
 {
     setObjectName("clipboardPage");
     UiTheme::setSurface(this, "content");
-    monitor_=new ClipboardMonitor(database_,this);
+    monitor_ = monitor ? monitor : new ClipboardMonitor(database_, this);
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
@@ -359,6 +359,15 @@ ClipboardPage::ClipboardPage(AppDatabase *database, QWidget *parent)
     });
     auto *find=new QShortcut(QKeySequence::Find,this); find->setContext(Qt::WidgetWithChildrenShortcut); connect(find,&QShortcut::activated,search_,qOverload<>(&QWidget::setFocus));
     refreshTabs(database_->setting("clipboard.tab","1").toInt());
+}
+
+QString ClipboardPage::searchText() const { return search_->text(); }
+
+void ClipboardPage::restoreSearch(const QString &text)
+{
+    QSignalBlocker blocker(search_);
+    search_->setText(text);
+    invalidateItems();
 }
 
 bool ClipboardPage::pasteOnUse() const { return pasteOnUse_->isChecked(); }

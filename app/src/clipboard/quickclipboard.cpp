@@ -793,6 +793,7 @@ void QuickClipboard::hideEvent(QHideEvent *event)
     result_->hide();
     ocrPane_->hide();
     list_->clear();
+    emit dismissed();
 }
 
 void QuickClipboard::changeEvent(QEvent *event)
