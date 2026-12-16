@@ -73,6 +73,7 @@ using namespace Preferences;
 
 namespace {
 const QString SkinManagerKey = QStringLiteral("skin-library");
+constexpr int WorkspaceGraceMs = 4000;
 
 std::optional<bool> systemBatteryPower()
 {
@@ -206,14 +207,19 @@ MainWindow::MainWindow(QWidget *parent, std::unique_ptr<AutoStart> autoStart, QN
         database_.releaseIdleMemory();
         return;
     }
-    ensureWorkspace(true);
+    ensureWorkspace(mode == StartMode::Preload);
 }
 
-void MainWindow::ensureWorkspace(bool coldStart)
+void MainWindow::ensureWorkspace(bool preload)
 {
     if (!ready()) return;
     if (pageStack_) {
-        if (!resumeGeometry_.isEmpty()) prepareNativeWindow();
+        if (!resumeGeometry_.isEmpty()) {
+            prepareNativeWindow();
+            updateBackground();
+            sidebar_->setArtworkPath(UiTheme::sidebarImagePath());
+            switchToPage(resumePage_, false);
+        }
         return;
     }
     refreshBatteryPower();
@@ -238,9 +244,9 @@ void MainWindow::ensureWorkspace(bool coldStart)
         [this] { ensurePage(WorkspacePage::Tools); return automationPage_; },
         [this](WorkspacePage target, QString *error) { return switchToPage(target, true, error); });
 
-    // Cold launch prepares the modules underneath the splash. A tray wake has
-    // no splash to hide that cost, so only build the requested module.
-    if (coldStart) {
+    // The application starts on Home. A fully populated workspace is only
+    // needed by callers inspecting all modules before their first navigation.
+    if (preload) {
         for (const auto page : WorkspacePageOrder) ensurePage(page);
     }
     switchToPage(resumePage_, false);
@@ -322,7 +328,71 @@ void MainWindow::hideEvent(QHideEvent *event)
     // Warm toggles (Alt+X and clipboard use) get a short grace period. Minimize
     // keeps the taskbar window and must not discard its native surface.
     if (releaseTimer_ && isHidden() && !allowQuit_ && !startupInProgress_)
-        releaseTimer_->start(30000);
+        releaseTimer_->start(WorkspaceGraceMs);
+}
+
+void MainWindow::releaseIdlePages()
+{
+    // Removing a stack's current widget selects another one implicitly.
+    // Remember the user's selection before touching the stack.
+    resumePage_ = currentPage();
+    PageTransition::cancel(pageStack_);
+    for (const auto page : WorkspacePageOrder) {
+        auto &module = modules_[workspacePageIndex(page)];
+        if (!module) continue;
+        // A page owns its editor callbacks, drafts, selection and undo history.
+        // Keep that module intact without running leave guards from a timer.
+        const auto *workspace = qobject_cast<ContentWorkspace *>(module);
+        if (workspace && workspace->hasContents()) continue;
+        switch (page) {
+        case WorkspacePage::Home:
+            if (homePage_->noteEditor()->isEditing()) continue;
+            homePage_ = nullptr;
+            break;
+        case WorkspacePage::Projects:
+            if (projectsPage_->openingDirectory()) continue;
+            resumeProject_ = projectsPage_->currentProjectId();
+            projectSearch_ = projectsPage_->searchText();
+            projectsPage_ = nullptr;
+            break;
+        case WorkspacePage::Tools:
+            if (automationPage_->readingManifest()) continue;
+            resumeTool_ = automationPage_->currentToolId();
+            automationPage_ = nullptr;
+            break;
+        case WorkspacePage::Clipboard:
+            clipboardSearch_ = clipboardPage_->searchText();
+            clipboardPage_ = nullptr;
+            break;
+        case WorkspacePage::Settings:
+            if (!settingsPage_->updates()->canUnload()) continue;
+            settingsScroll_ = settingsPage_->verticalScrollBar()->value();
+            settingsPage_ = nullptr;
+            settingsWorkspace_ = nullptr;
+            break;
+        }
+        pageStack_->removeWidget(module);
+        delete std::exchange(module, nullptr);
+    }
+    if (pageStack_->count() == 0) {
+        clearWorkspace();
+    } else {
+        background_->setBackground({});
+        sidebar_->setArtworkPath({});
+    }
+}
+
+void MainWindow::releaseCaches()
+{
+    QPixmapCache::clear();
+    database_.releaseIdleMemory();
+#ifdef Q_OS_WIN
+    // MinGW 13 lacks HeapOptimizeResources and HEAP_OPTIMIZE_RESOURCES_INFORMATION.
+    // Decommit unused heap blocks once, leaving live pages resident for fast wake.
+    struct { DWORD version, flags; } options{1, 0};
+    constexpr auto optimizeResources = static_cast<HEAP_INFORMATION_CLASS>(3);
+    HeapSetInformation(nullptr, optimizeResources, &options, sizeof(options));
+#endif
 }
 
 void MainWindow::releaseHiddenWorkspace()
@@ -330,37 +400,13 @@ void MainWindow::releaseHiddenWorkspace()
     if (!isHidden() || !pageStack_ || allowQuit_ || startupInProgress_ || findChild<StartupSplash *>()
         || QApplication::activeModalWidget() || QApplication::activePopupWidget()
         || QThread::currentThread()->loopLevel() > 1) return;
-
-    // Never run a leave guard from a timer. Even a saved editor may have a
-    // selection or undo history. Detached content still belongs to its workspace.
-    const auto canUnload = [this] {
-        if ((homePage_ && homePage_->noteEditor()->isEditing())
-            || (automationPage_ && automationPage_->readingManifest())
-            || (projectsPage_ && projectsPage_->openingDirectory())
-            || (settingsPage_ && !settingsPage_->updates()->canUnload())) return false;
-        for (auto *workspace : findChildren<ContentWorkspace *>())
-            if (workspace->hasContents()) return false;
-        return true;
-    };
+    // Independent windows must retain their native owner.
     for (auto *child : findChildren<QDialog *>())
         if (child->isWindow() && child->isVisible()) return;
+    releaseIdlePages();
     resumeGeometry_ = saveGeometry();
-    if (canUnload()) {
-        resumePage_ = currentPage();
-        if (projectsPage_) {
-            resumeProject_ = projectsPage_->currentProjectId();
-            projectSearch_ = projectsPage_->searchText();
-        }
-        if (automationPage_) resumeTool_ = automationPage_->currentToolId();
-        if (settingsPage_) settingsScroll_ = settingsPage_->verticalScrollBar()->value();
-        if (clipboardPage_) clipboardSearch_ = clipboardPage_->searchText();
-        clearWorkspace();
-    }
-    // Release the backing store even if an editor pins the widget tree.
-    // An independent dialog above must retain its native owner.
     if (testAttribute(Qt::WA_WState_Created)) destroy();
-    QPixmapCache::clear();
-    database_.releaseIdleMemory();
+    releaseCaches();
 }
 
 WorkspaceRepository MainWindow::workspaceRepository() const
@@ -749,7 +795,7 @@ bool MainWindow::switchToPage(WorkspacePage page, bool confirmLeave, QString *er
 
 WorkspacePage MainWindow::currentPage() const
 {
-    if (!pageStack_) return resumePage_;
+    if (!pageStack_ || !resumeGeometry_.isEmpty()) return resumePage_;
     const auto current = pageStack_->currentWidget();
     if (current) {
         for (const auto page : WorkspacePageOrder)
@@ -784,10 +830,7 @@ void MainWindow::setupClipboard()
     connect(pickerReleaseTimer_, &QTimer::timeout, this, [this] {
         if (quickClipboard_ && !quickClipboard_->isVisible()) {
             quickClipboard_.reset();
-            if (lightweight()) {
-                QPixmapCache::clear();
-                database_.releaseIdleMemory();
-            }
+            if (lightweight() || !resumeGeometry_.isEmpty()) releaseCaches();
         }
     });
     connect(screenOcr_, &ScreenOcr::recognized, this, [this](const QString &text) {

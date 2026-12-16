@@ -85,7 +85,7 @@ static int runWorkspace(QApplication &app, std::shared_ptr<WorkspaceBackup> &res
     const int healthArgument = arguments.indexOf(QStringLiteral("--update-health-file"));
     // An updater must observe a visible home page, even if --tray is also supplied.
     const bool trayOnly = healthArgument < 0 && arguments.contains(QStringLiteral("--tray"));
-    MainWindow window(nullptr, {}, nullptr, {}, trayOnly ? MainWindow::StartMode::Tray : MainWindow::StartMode::Normal);
+    MainWindow window(nullptr, {}, nullptr, {}, trayOnly ? MainWindow::StartMode::Tray : MainWindow::StartMode::Home);
     StartupCoordinator startup;
     QFileInfo healthFile;
     if (window.ready() && healthArgument > 0 && healthArgument + 1 < arguments.size()) {

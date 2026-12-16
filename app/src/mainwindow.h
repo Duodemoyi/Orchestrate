@@ -43,11 +43,11 @@ class MainWindow final : public QMainWindow
     Q_OBJECT
 
 public:
-    enum class StartMode { Normal, Tray };
+    enum class StartMode { Home, Tray, Preload };
     explicit MainWindow(QWidget *parent = nullptr, std::unique_ptr<AutoStart> autoStart = nullptr,
                         QNetworkAccessManager *skinNetwork = nullptr,
                         std::function<std::optional<bool>()> readBatteryPower = {},
-                        StartMode mode = StartMode::Normal);
+                        StartMode mode = StartMode::Preload);
     ~MainWindow() override;
     bool ready() const { return database_.isOpen(); }
     bool mainWindowVisible() const;
@@ -73,10 +73,12 @@ private:
     void toggleMainWindow();
     void presentWindow();
     bool savePendingChanges();
-    void ensureWorkspace(bool coldStart = false);
+    void ensureWorkspace(bool preload = false);
     void ensurePage(WorkspacePage page);
     void prepareNativeWindow();
     void clearWorkspace();
+    void releaseIdlePages();
+    void releaseCaches();
     void releaseHiddenWorkspace();
     void buildUi();
     void buildNavigation();

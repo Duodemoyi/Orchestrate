@@ -717,7 +717,7 @@ private slots:
     void coldStartKeepsTheHomeFrame()
     {
         QVERIFY(resetPortableFixture());
-        MainWindow window;
+        MainWindow window(nullptr, {}, nullptr, {}, MainWindow::StartMode::Home);
         QVERIFY(window.ready());
         StartupCoordinator coordinator;
         QSignalSpy homeVisible(&coordinator, &StartupCoordinator::homeVisible);
@@ -755,7 +755,7 @@ private slots:
     {
         QFETCH(bool, minimize);
         QVERIFY(resetPortableFixture());
-        MainWindow window;
+        MainWindow window(nullptr, {}, nullptr, {}, MainWindow::StartMode::Home);
         QVERIFY(window.ready());
         StartupCoordinator coordinator;
         QSignalSpy homeVisible(&coordinator, &StartupCoordinator::homeVisible);

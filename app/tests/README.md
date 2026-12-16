@@ -54,7 +54,7 @@
 
 在独立 Windows 桌面运行 [`./app/native-check.ps1`](../native-check.ps1)，串行补测标题栏重绘、弹窗、分页键盘操作、开场显示与焦点、托盘恢复等。等 CTest 结束后再运行，避免共用测试目录。解码边界和帧顺序由 CTest 检查。
 
-`global_shortcut` 在独立 Windows 桌面用空闲组合键和 `WM_HOTKEY` 检查仅托盘启动、快捷浮窗、主窗销毁和尺寸恢复。`clipboard` 通过离屏剪贴板检查无主窗时的监听、取用和识字结果。`workspace_navigation` 检查隐藏时的草稿、撤销、后台进程完成和提醒跳转。
+`global_shortcut` 在独立 Windows 桌面用空闲组合键和 `WM_HOTKEY` 检查仅托盘启动、快捷浮窗、主窗销毁和尺寸恢复。`clipboard` 通过离屏剪贴板检查无主窗时的监听、取用和识字结果。`workspace_navigation` 检查主页按需加载、快捷键收起 4 秒后的自动回收、打开编辑页时其他模块的释放与筛选恢复、草稿与撤销、后台进程完成和提醒跳转。
 
 托盘恢复用例触发 Qt 托盘图标的激活信号。系统托盘可用时还会检查关闭窗口后隐藏的路径。检查各套件的 `results.txt` 中是否有 `SKIP`，例如当前 Windows 会话已占用 Alt+D 时，`global_shortcut` 会跳过默认剪贴板快捷键的注册与派发。
 

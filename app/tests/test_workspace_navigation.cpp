@@ -214,6 +214,35 @@ private slots:
         QVERIFY(!QFileInfo::exists(path) || QDir(path).removeRecursively()); seed();
     }
 
+    void homeLoadsOnDemandAndReleasesAfterGracePeriod() {
+        MainWindow window(nullptr, {}, nullptr, {}, MainWindow::StartMode::Home);
+        window.showMainWindow();
+        QVERIFY(window.findChild<HomePage *>());
+        QVERIFY(!window.findChild<ProjectsPage *>());
+        QVERIFY(!window.findChild<AutomationPage *>());
+        QVERIFY(!window.findChild<ClipboardPage *>());
+        QVERIFY(!window.findChild<UpdateWidget *>());
+        auto *key = window.findChild<GlobalShortcut *>("globalShortcut");
+        auto *timer = window.findChild<QTimer *>("workspaceReleaseTimer");
+        QVERIFY(key && timer);
+        QTRY_VERIFY(window.isActiveWindow());
+        emit key->activated();
+        QVERIFY(window.isHidden() && timer->isActive() && !window.lightweight());
+        QTRY_VERIFY_WITH_TIMEOUT(window.lightweight(), 5500);
+        emit key->activated();
+        QVERIFY(window.mainWindowVisible());
+        QCOMPARE(window.currentPage(), WorkspacePage::Home);
+        const auto nav = window.findChildren<QPushButton *>("navButton");
+        for (const auto page : WorkspacePageOrder) {
+            nav.at(workspacePageIndex(page))->click();
+            QCOMPARE(window.currentPage(), page);
+        }
+        QVERIFY(window.findChild<ProjectsPage *>());
+        QVERIFY(window.findChild<AutomationPage *>());
+        QVERIFY(window.findChild<ClipboardPage *>());
+        QVERIFY(window.findChild<UpdateWidget *>());
+    }
+
     void lightweightRestoresPageAndKeepsServices() {
         MainWindow window;
         prepareWindow(window);
@@ -228,7 +257,7 @@ private slots:
         window.findChildren<QPushButton *>("navButton").at(workspacePageIndex(WorkspacePage::Clipboard))->click();
         window.hide();
         QVERIFY(release->isSingleShot() && release->isActive());
-        QCOMPARE(release->interval(), 30000);
+        QCOMPARE(release->interval(), 4000);
         window.showMainWindow();
         QVERIFY(!release->isActive());
         QCOMPARE(window.findChild<QLineEdit *>("clipboardSearch"), filter);
@@ -332,10 +361,52 @@ private slots:
         QTRY_VERIFY(!release->isActive());
         QVERIFY(editor && !window.lightweight());
         QVERIFY(!window.internalWinId());
+        QVERIFY(!window.findChild<HomePage *>());
+        QVERIFY(!window.findChild<AutomationPage *>());
+        QVERIFY(!window.findChild<ClipboardPage *>());
+        QVERIFY(!window.findChild<UpdateWidget *>());
         window.showMainWindow();
+        QCOMPARE(window.currentPage(), WorkspacePage::Projects);
+        QVERIFY(editor->isVisible());
         QCOMPARE(body->toPlainText(), draft);
         body->undo();
         QCOMPARE(body->toPlainText(), before);
+    }
+
+    void retainedEditorDoesNotPinOtherModules() {
+        MainWindow window;
+        prepareWindow(window);
+        auto *service = window.findChild<AutomationService *>();
+        auto *timer = window.findChild<QTimer *>("workspaceReleaseTimer");
+        auto *key = window.findChild<GlobalShortcut *>("globalShortcut");
+        QVERIFY(timer && key && service);
+        const auto nav = window.findChildren<QPushButton *>("navButton");
+        nav.at(workspacePageIndex(WorkspacePage::Clipboard))->click();
+        window.findChild<QPushButton *>("clipboardNewItem")->click();
+        QPointer<QPlainTextEdit> editor = window.findChild<QPlainTextEdit *>("clipboardItemBody");
+        QVERIFY(editor);
+        nav.at(workspacePageIndex(WorkspacePage::Projects))->click();
+        QCOMPARE(window.currentPage(), WorkspacePage::Projects);
+        window.findChild<ProjectsPage *>()->restoreSearch(QStringLiteral("验收"));
+        for (int i = 0; i < 3; ++i) {
+            window.hide();
+            QVERIFY(timer->isActive());
+            timer->start(0);
+            QTRY_VERIFY(!timer->isActive());
+            QVERIFY(editor && !window.findChild<ProjectsPage *>());
+            QCOMPARE(window.currentPage(), WorkspacePage::Projects);
+            emit key->activated();
+            QCOMPARE(window.currentPage(), WorkspacePage::Projects);
+            auto *projects = window.findChild<ProjectsPage *>();
+            QVERIFY(projects && projects->isVisible());
+            QCOMPARE(projects->searchText(), QStringLiteral("验收"));
+            QCOMPARE(window.findChild<AutomationService *>(), service);
+            QVERIFY(!window.findChild<AutomationPage *>());
+        }
+        nav.at(workspacePageIndex(WorkspacePage::Clipboard))->click();
+        QVERIFY(editor && editor->isVisible());
+        nav.at(workspacePageIndex(WorkspacePage::Settings))->click();
+        QVERIFY(window.findChild<UpdateWidget *>());
     }
 
     void appearanceControlsAlignAndPopupAppliesOnlyConfirmedChoice() {
