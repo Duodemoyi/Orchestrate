@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(Orchestrate VERSION 1.3.0 LANGUAGES CXX)
+project(Orchestrate VERSION 1.4.0 LANGUAGES CXX)
 
 option(ORCHESTRATE_DEV_BUILD "Use the development executable and display name" ON)
 if(ORCHESTRATE_DEV_BUILD)
@@ -27,9 +27,12 @@ function(orchestrate_enable_warnings target)
 endfunction()
 
 add_library(OrchestrateUi STATIC src/ui/theme.cpp src/ui/theme.h
+    src/ui/editorheader.cpp src/ui/editorheader.h
     src/ui/workspacebackground.cpp src/ui/workspacebackground.h
     src/ui/motion.cpp src/ui/motion.h
     src/ui/startupsplash.cpp src/ui/startupsplash.h
+    src/ui/gifframes.cpp src/ui/gifframes.h
+    src/ui/splashmedia.cpp src/ui/splashmedia.h src/ui/splashvideo.cpp
     src/ui/appearancechoice.cpp
     src/ui/navigationsidebar.cpp src/ui/navigationsidebar.h
     src/ui/skinlibrary.cpp src/ui/skinlibrary.h
@@ -40,7 +43,7 @@ target_link_libraries(OrchestrateUi PUBLIC Qt6::Widgets Qt6::Network)
 target_link_libraries(OrchestrateUi PRIVATE Qt6::Concurrent)
 target_include_directories(OrchestrateUi PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 if(WIN32)
-    target_link_libraries(OrchestrateUi PRIVATE dwmapi user32)
+    target_link_libraries(OrchestrateUi PRIVATE dwmapi user32 mfuuid ole32 shlwapi)
 endif()
 
 if(WIN32)
@@ -168,6 +171,7 @@ add_library(OrchestrateApplication STATIC
     src/pages/projectspage.h
     src/pages/collaborationrecorddialog.cpp
     src/pages/collaborationrecorddialog.h
+    src/pages/recordbodypages.cpp src/pages/recordbodypages.h
     src/pages/automationpage.cpp
     src/pages/automationactions.cpp
     src/pages/automationpage.h

@@ -42,8 +42,14 @@ private slots:
         QVERIFY2(db.open(&error), qPrintable(error));
         QVERIFY(db.setSetting("test.name", "before"));
         QVERIFY(db.setSetting("global_shortcut_enabled", "false"));
+        AppDatabase::WorkRecord record;
+        record.pages = {{"notes", "first\nline"}, {QStringLiteral("空页"), {}}, {"third", "last"}};
+        record.title = "backup record";
+        QVERIFY(db.createProjectWithRecord("backup project", &record, &error));
+        const int sampleId = record.projectId;
         QVERIFY(root.mkpath("data"));
         QVERIFY(QFile::copy(db.databasePath(), dbPath));
+        QVERIFY(db.deleteProject(sampleId));
         put(root.filePath("data/record-images/sample.png"), QByteArray(400000, 'a'));
         put(root.filePath("data/skins/天空/theme.json"), "theme");
         put(root.filePath("data/backups/old.sqlite3"), "old");
@@ -75,6 +81,7 @@ private slots:
             db.setDatabaseName(path);
             QVERIFY(db.open());
             QSqlQuery query(db);
+            QVERIFY(query.exec("DROP TABLE project_record_pages"));
             QVERIFY(query.exec("ALTER TABLE tool_commands DROP COLUMN control"));
             QVERIFY(query.exec("PRAGMA user_version=12"));
         }
@@ -169,7 +176,12 @@ private slots:
             if (!db.open()) return false;
             QSqlQuery q(db);
             return q.exec("SELECT value FROM app_settings WHERE key='test.name'") && q.next()
-                && q.value(0).toString() == "snapshot";
+                && q.value(0).toString() == "snapshot"
+                && q.exec("SELECT name,content FROM project_record_pages WHERE record_id IN "
+                          "(SELECT id FROM project_work_records WHERE title='backup record') ORDER BY record_id DESC, position")
+                && q.next() && q.value(0) == "notes" && q.value(1) == "first\nline"
+                && q.next() && q.value(0) == QStringLiteral("空页") && q.value(1).toString().isEmpty()
+                && q.next() && q.value(0) == "third" && q.value(1) == "last";
         }), QString());
         QSqlDatabase::removeDatabase("after");
         QCOMPARE(get(root.filePath("tools/demo/state/current.json")), "state");

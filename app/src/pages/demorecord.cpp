@@ -61,8 +61,8 @@ bool DemoRecord::importRecord(AppDatabase &database, AppDatabase::WorkRecord *re
     const bool fresh = store.hasPending();
     if (!store.commitReferenced({id}, error)) return false;
     record->title = QStringLiteral("把向量逆时针旋转 90°");
-    record->summary = QStringLiteral("从一张图看懂旋转为什么保持长度。试试选中图片拖动边角，或选中结论调整文字颜色。");
-    record->content = QStringLiteral(
+    const QString tips = QStringLiteral("从一张图看懂旋转为什么保持长度。试试选中图片拖动边角，或选中结论调整文字颜色。");
+    const QString body = QStringLiteral(
         "# 旋转前后，向量长度会变吗？\n\n"
         "从原点出发，向右 3 格、向上 4 格。逆时针旋转 90° 后，终点从 $x=(3,4)^\\top$ 移到 $y=(-4,3)^\\top$。\n\n"
         "%1\n\n"
@@ -72,6 +72,7 @@ bool DemoRecord::importRecord(AppDatabase &database, AppDatabase::WorkRecord *re
         "再转 90°，终点会落在哪里？")
         .arg(MarkdownText::formatImageMarkdown(id, QStringLiteral("同一向量旋转前后"), 360,
                                                 MarkdownText::ImageAlign::Center));
+    record->pages = {{QStringLiteral("旋转与长度"), body}, {QStringLiteral("操作提示"), tips}};
     if (database.createProjectWithRecord(QStringLiteral("线性代数（示例）"), record, error)) return true;
     if (fresh) QFile::remove(QDir(dir).filePath(id));
     return false;

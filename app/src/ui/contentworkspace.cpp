@@ -1,5 +1,6 @@
 #include "contentworkspace.h"
 #include "theme.h"
+#include "editorheader.h"
 #include <QApplication>
 #include <QCloseEvent>
 #include <QHBoxLayout>
@@ -122,25 +123,34 @@ void ContentWorkspace::present(const QString &key, QDialog *page, QWidget *sourc
     entry->frame->setObjectName(QStringLiteral("contentFrame"));
     auto *layout = new QVBoxLayout(entry->frame);
     layout->setContentsMargins(0,0,0,0); layout->setSpacing(0);
-    auto *header = new QWidget(entry->frame); header->setObjectName(QStringLiteral("contentHeader"));
-    auto *row = new QHBoxLayout(header); UiTheme::setLayoutMetrics(row, {20,10,20,10}, 10);
-    entry->back = new QPushButton(UiTheme::icon(QStringLiteral("chevron-left")), QStringLiteral("返回"), header);
-    entry->back->setObjectName(QStringLiteral("contentBack"));
-    entry->back->setToolTip(dynamic_cast<ContentLeaveGuard *>(page)
-        ? QStringLiteral("返回；有修改时询问是否保存（Alt+←）")
-        : QStringLiteral("返回并保留当前内容（Alt+←）"));
-    entry->title = new QLabel(page->windowTitle(), header);
-    entry->title->setObjectName(QStringLiteral("contentTitle"));
-    entry->title->setTextFormat(Qt::PlainText); entry->title->setWordWrap(true);
-    entry->title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    entry->pop = new QPushButton(QStringLiteral("独立打开"), header);
-    entry->pop->setObjectName(QStringLiteral("contentDetach"));
-    auto *close = new QPushButton(QStringLiteral("关闭"), header);
-    close->setObjectName(QStringLiteral("contentClose"));
-    close->setToolTip(QStringLiteral("关闭当前内容；有修改时询问是否保存"));
-    for (auto *button : {entry->back, entry->pop, close}) { UiTheme::setRole(button,"quiet"); button->setAutoDefault(false); }
-    row->addWidget(entry->back); row->addWidget(entry->title,1); row->addWidget(entry->pop); row->addWidget(close);
-    layout->addWidget(header);
+    auto *draft = dynamic_cast<DraftDialog *>(page);
+    if (!draft || !draft->editorHeader()) {
+        auto *header = new QWidget(entry->frame); header->setObjectName(QStringLiteral("contentHeader"));
+        auto *row = new QHBoxLayout(header); UiTheme::setLayoutMetrics(row, {20,10,20,10}, 10);
+        entry->back = new QPushButton(UiTheme::icon(QStringLiteral("chevron-left")), QStringLiteral("返回"), header);
+        entry->back->setObjectName(QStringLiteral("contentBack"));
+        entry->back->setToolTip(dynamic_cast<ContentLeaveGuard *>(page)
+            ? QStringLiteral("返回；有修改时询问是否保存（Alt+←）")
+            : QStringLiteral("返回并保留当前内容（Alt+←）"));
+        entry->title = new QLabel(page->windowTitle(), header);
+        entry->title->setObjectName(QStringLiteral("contentTitle"));
+        entry->title->setTextFormat(Qt::PlainText); entry->title->setWordWrap(true);
+        entry->title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        entry->pop = new QPushButton(QStringLiteral("独立打开"), header);
+        entry->pop->setObjectName(QStringLiteral("contentDetach"));
+        auto *close = new QPushButton(QStringLiteral("关闭"), header);
+        close->setObjectName(QStringLiteral("contentClose"));
+        close->setToolTip(QStringLiteral("关闭当前内容；有修改时询问是否保存"));
+        for (auto *button : {entry->back, entry->pop, close}) { UiTheme::setRole(button,"quiet"); button->setAutoDefault(false); }
+        row->addWidget(entry->back); row->addWidget(entry->title,1); row->addWidget(entry->pop); row->addWidget(close);
+        layout->addWidget(header);
+        connect(entry->back,&QPushButton::clicked,this,[this,entry]{ returnFrom(entry); });
+        connect(entry->pop,&QPushButton::clicked,this,[this,entry]{
+            if (entry->host) attach(entry->host,entry->key); else detach(entry);
+        });
+        connect(close,&QPushButton::clicked,this,[this,entry]{ closePage(entry->key); });
+        connect(page,&QWidget::windowTitleChanged,this,[this,entry]{ updateHeader(entry); });
+    }
     page->setAttribute(Qt::WA_DeleteOnClose, false);
     page->setParent(entry->frame, Qt::Widget);
     page->setModal(false); page->setMinimumSize(0,0);
@@ -148,12 +158,6 @@ void ContentWorkspace::present(const QString &key, QDialog *page, QWidget *sourc
     layout->addWidget(page,1);
     entries_.insert(key,entry); order_.append(key);
     (entry->host ? entry->host->stack : stack_)->addWidget(entry->frame);
-    connect(entry->back,&QPushButton::clicked,this,[this,entry]{ returnFrom(entry); });
-    connect(entry->pop,&QPushButton::clicked,this,[this,entry]{
-        if (entry->host) attach(entry->host,entry->key); else detach(entry);
-    });
-    connect(close,&QPushButton::clicked,this,[this,entry]{ closePage(entry->key); });
-    connect(page,&QWidget::windowTitleChanged,this,[this,entry]{ updateHeader(entry); });
     connect(page,&QDialog::finished,this,[this,entry]{ if (!destroying_) remove(entry); });
     updateHeader(entry); showEntry(entry, Direction::Forward);
 }
@@ -168,7 +172,7 @@ void ContentWorkspace::showEntry(const EntryPtr &entry, Direction direction) {
     entry->page->show();
     if (!entry->host) emit activationRequested();
     if (entry->host) {
-        entry->host->setWindowTitle(entry->title->text() + appTitleSuffix());
+        entry->host->setWindowTitle(contentTitle(entry->page->windowTitle()) + appTitleSuffix());
         if (entry->host->isMinimized()) entry->host->showNormal(); else entry->host->show();
         entry->host->raise(); entry->host->activateWindow();
     }
@@ -249,11 +253,12 @@ void ContentWorkspace::rekey(const QString &oldKey,const QString &newKey) {
     }
 }
 void ContentWorkspace::updateHeader(const EntryPtr &entry) {
+    if (!entry->title) return;
     entry->title->setText(contentTitle(entry->page->windowTitle()));
     entry->pop->setText(entry->host ? QStringLiteral("收回主窗口") : QStringLiteral("独立打开"));
     entry->back->setVisible(!entry->host || entry->key!=entry->host->rootKey);
     if (entry->host && entry->host->stack->currentWidget()==entry->frame)
-        entry->host->setWindowTitle(entry->title->text() + appTitleSuffix());
+        entry->host->setWindowTitle(contentTitle(entry->page->windowTitle()) + appTitleSuffix());
 }
 void ContentWorkspace::detach(const EntryPtr &entry) {
     auto *host=new ContentWindow(this); host->rootKey=entry->key;
@@ -285,29 +290,26 @@ void ContentWorkspace::attach(ContentWindow *host,const QString &selected) {
     window()->setWindowState(window()->windowState() & ~Qt::WindowMinimized);
     window()->show(); window()->raise(); window()->activateWindow(); showEntry(entries_.value(selected), Direction::Instant);
 }
-QLabel *DraftDialog::createSaveStatus(const QString &name) {
-    saveStatus_ = new QLabel(this);
-    saveStatus_->setObjectName(name);
-    saveStatus_->setAccessibleName(QStringLiteral("保存状态"));
-    saveStatus_->setTextFormat(Qt::PlainText);
-    saveStatus_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    return saveStatus_;
+EditorHeader *DraftDialog::createEditorHeader(QWidget *title, const QString &icon, const QString &statusName)
+{
+    editorHeader_ = new EditorHeader(title, icon, statusName, this);
+    auto *shortcut = new QShortcut(QKeySequence::Save, this);
+    shortcut->setContext(Qt::WidgetWithChildrenShortcut);
+    const auto save = [this] { if (saveDraft) saveDraft(); };
+    connect(shortcut, &QShortcut::activated, this, save);
+    connect(editorHeader_, &EditorHeader::saveRequested, this, save);
+    connect(editorHeader_, &EditorHeader::closeRequested, this, &DraftDialog::reject);
+    return editorHeader_;
 }
+
 void DraftDialog::updateSaveStatus(const QString &missing) {
-    const bool modified = dirty && dirty();
-    saveStatus_->setText(!missing.isEmpty() ? missing : modified
-        ? QStringLiteral("未保存 · Ctrl+S") : QStringLiteral("已保存"));
-    UiTheme::setRole(saveStatus_, modified ? "warning" : "muted");
-    const auto detail = missing.isEmpty() ? QStringLiteral("Ctrl+S 保存当前内容") : missing;
-    saveStatus_->setToolTip(detail); saveStatus_->setAccessibleDescription(detail);
+    editorHeader_->setModified(dirty && dirty(), missing);
 }
 void DraftDialog::showSaveError(const QString &error) {
-    saveStatus_->setText(QStringLiteral("保存失败"));
-    UiTheme::setRole(saveStatus_, "error");
-    saveStatus_->setToolTip(error); saveStatus_->setAccessibleDescription(error);
+    editorHeader_->showError(error);
 }
 void DraftDialog::showSavedStatus(const QString &text) {
-    updateSaveStatus(); saveStatus_->setText(text); UiTheme::setRole(saveStatus_, "success");
+    editorHeader_->showSaved(text);
 }
 bool DraftDialog::confirmLeave() {
     if (dirty && dirty()) {

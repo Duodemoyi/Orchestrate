@@ -45,7 +45,7 @@
 
 namespace {
 constexpr int FolderRole = Qt::UserRole + 1;
-constexpr int SummaryRole = Qt::UserRole + 2;
+constexpr int PageSearchRole = Qt::UserRole + 2;
 constexpr int StarredRole = Qt::UserRole + 3;
 QString projectStatus(bool completed) {
     return completed ? QStringLiteral("已完成") : QStringLiteral("进行中");
@@ -72,19 +72,6 @@ QLabel *label(const QString &text, const QString &name, QWidget *parent) {
     result->setTextFormat(Qt::PlainText);
     result->setObjectName(name);
     return result;
-}
-QString recordTitleMarkup(const AppDatabase::WorkRecord &record) {
-    if (!MarkdownText::stripColorMarkup(record.title).trimmed().isEmpty()) return record.title.trimmed();
-    for (QString line : record.content.split('\n')) {
-        line = line.trimmed();
-        if (line.isEmpty()) continue;
-        MarkdownText::ImageToken img;
-        if (MarkdownText::parseStandaloneImage(line, &img)) {
-            return img.alt.isEmpty() ? QStringLiteral("[图片]") : QStringLiteral("[图片] %1").arg(img.alt);
-        }
-        return line.left(120);
-    }
-    return QStringLiteral("未命名记录");
 }
 void styleList(QListWidget *list) {
     list->setSpacing(4);
@@ -183,7 +170,7 @@ ProjectsPage::ProjectsPage(AppDatabase *database, QWidget *parent) : QWidget(par
     UiTheme::setLayoutMetrics(records, {0,0,0,0}, 10);
     search_ = new QLineEdit(recordsPanel_);
     search_->setObjectName(QStringLiteral("recordSearch"));
-    search_->setPlaceholderText(QStringLiteral("搜索标题、摘要或文件夹"));
+    search_->setPlaceholderText(QStringLiteral("搜索标题、页名、内容或文件夹"));
     search_->setAccessibleName(QStringLiteral("搜索协作记录"));
     search_->setClearButtonEnabled(true);
     records->addWidget(search_);
@@ -596,14 +583,17 @@ void ProjectsPage::refreshWorkRecords()
     for (const auto &record : entries) {
         auto *folder = folderItems.value(record.folderId);
         auto *item = folder ? new QTreeWidgetItem(folder) : new QTreeWidgetItem(workList_);
-        const QString markup = recordTitleMarkup(record);
+        const QString markup = CollaborationRecordDialog::displayTitle(record);
         const QString plain = MarkdownText::stripColorMarkup(markup);
         item->setText(0, plain);
         item->setData(0, StyledTitleDelegate::MarkupRole, markup);
         item->setData(0, Qt::UserRole, record.id);
         item->setData(0, FolderRole, false);
         item->setData(0, SiblingOrderScopeRole, QStringLiteral("records.%1").arg(record.folderId));
-        item->setData(0, SummaryRole, MarkdownText::stripColorMarkup(record.summary));
+        QStringList searchable;
+        for (const auto &page : record.pages)
+            searchable << page.name << MarkdownText::stripColorMarkup(page.content);
+        item->setData(0, PageSearchRole, searchable.join('\n'));
         item->setToolTip(0, plain + QStringLiteral("\n") + record.createdAt.toLocalTime().toString(QStringLiteral("yyyy-MM-dd HH:mm")));
         if (!selectedFolder && record.id == selected) workList_->setCurrentItem(item);
     }
@@ -636,12 +626,12 @@ void ProjectsPage::filterRecords()
         auto *item = workList_->topLevelItem(i);
         const bool nameMatches = item->text(0).contains(query,Qt::CaseInsensitive);
         bool visible = nameMatches || (!item->data(0,FolderRole).toBool()
-            && item->data(0,SummaryRole).toString().contains(query,Qt::CaseInsensitive));
+            && item->data(0,PageSearchRole).toString().contains(query,Qt::CaseInsensitive));
         if (item->data(0,FolderRole).toBool()) {
             for (int j=0; j<item->childCount(); ++j) {
                 auto *child = item->child(j);
                 const bool match = nameMatches || child->text(0).contains(query,Qt::CaseInsensitive)
-                    || child->data(0,SummaryRole).toString().contains(query,Qt::CaseInsensitive);
+                    || child->data(0,PageSearchRole).toString().contains(query,Qt::CaseInsensitive);
                 child->setHidden(!match);
                 visible |= match;
             }
@@ -795,12 +785,12 @@ void ProjectsPage::openRecord(int recordId)
     for (QTreeWidgetItemIterator it(workList_); *it; ++it) {
         if ((*it)->data(0, FolderRole).toBool() || (*it)->data(0, Qt::UserRole).toInt() != recordId) continue;
         workList_->setCurrentItem(*it);
-        recordDialog(false, true);
+        recordDialog(false);
         return;
     }
 }
 
-void ProjectsPage::recordDialog(bool creating, bool showBody)
+void ProjectsPage::recordDialog(bool creating)
 {
     auto record=currentWorkRecord();
     if(current_.id<=0 || (!creating && record.id<=0)) return;
@@ -816,7 +806,6 @@ void ProjectsPage::recordDialog(bool creating, bool showBody)
     const QString key=prefix+(creating ? QStringLiteral("new/%1").arg(folderId) : QString::number(record.id));
     if (workspace && workspace->activate(key,this)) return;
     auto *dialog=new CollaborationRecordDialog(database_, record, this);
-    if (showBody) dialog->showBody();
     connect(dialog,&CollaborationRecordDialog::savedRecord,this,[this,dialog,workspace,prefix,projectId,folderId](int id) {
         if (workspace) workspace->rekey(dialog->property("contentKey").toString(),prefix+QString::number(id));
         if (folderId > 0) {

@@ -36,7 +36,7 @@ private:
     void openProjectDirectory(const AppDatabase::Project &project);
     bool deleteProject(QWidget *parent);
     void refreshWorkRecords();
-    void recordDialog(bool creating, bool showBody = false);
+    void recordDialog(bool creating);
     void deleteWorkRecord();
     void openGitHistory();
     void refreshGitAvailability();

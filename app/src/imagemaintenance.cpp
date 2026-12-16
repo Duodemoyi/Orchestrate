@@ -41,7 +41,7 @@ void pruneRecords(const QSqlDatabase &db, quint64 generation, const std::atomic_
     // Release the reader between batches. Incomplete scans must never authorize deletion.
     QSqlQuery rows(db);
     rows.setForwardOnly(true);
-    rows.prepare("SELECT id,summary,content FROM project_work_records WHERE id>? ORDER BY id LIMIT 64");
+    rows.prepare("SELECT rowid,content FROM project_record_pages WHERE rowid>? ORDER BY rowid LIMIT 64");
     qint64 cursor = std::numeric_limits<qint64>::min();
     qint64 budget = 256 * 1024 * 1024;
     for (int batch = 0; ; ++batch) {
@@ -52,13 +52,11 @@ void pruneRecords(const QSqlDatabase &db, quint64 generation, const std::atomic_
         while (rows.next()) {
             ++read;
             cursor = rows.value(0).toLongLong();
-            for (int i : {1, 2}) {
-                const auto text = rows.value(i).toString();
-                budget -= text.size() * 2;
-                if (aborted() || budget < 0 || text.size() > 8 * 1024 * 1024) return;
-                if (text.contains("record-image:")) candidates.subtract(RecordImageStore::extractIds(text));
-                if (candidates.isEmpty()) return;
-            }
+            const auto text = rows.value(1).toString();
+            budget -= text.size() * 2;
+            if (aborted() || budget < 0 || text.size() > 8 * 1024 * 1024) return;
+            if (text.contains("record-image:")) candidates.subtract(RecordImageStore::extractIds(text));
+            if (candidates.isEmpty()) return;
         }
         if (rows.lastError().isValid()) return;
         rows.finish();

@@ -1,13 +1,16 @@
 #include "startupsplash.h"
 
 #include "motion.h"
+#include "splashmedia.h"
 #include "theme.h"
 
 #include <QCloseEvent>
 #include <QDebug>
+#include <QGraphicsOpacityEffect>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPropertyAnimation>
 #include <QStyle>
 #include <QTextBoundaryFinder>
 #include <QTextLayout>
@@ -18,7 +21,8 @@ namespace {
 constexpr int MaximumRevealMs = 1500;
 constexpr int MinimumReadingMs = 1200;
 constexpr int MaximumReadingMs = 4500;
-constexpr int MaximumTotalMs = 6500;
+constexpr int MaximumTextMs = 6500;
+constexpr int MediaTimeoutMs = SplashMedia::DurationLimitMs + 1500; // Loading, handoff and timer jitter.
 
 QString welcomeText()
 {
@@ -42,6 +46,7 @@ std::shared_ptr<QTextLayout> makeFragmentLayout(const QString &text, const QFont
 
 StartupSplash::StartupSplash(const QString &text, const QImage &brand, QWidget *parent)
     : QWidget(parent),
+      hasNote_(!text.isEmpty()),
       text_(text.isEmpty() ? welcomeText() : text),
       brand_(brand)
 {
@@ -109,7 +114,7 @@ SplashTiming StartupSplash::timingFor(const QString &text)
     timing.readingMs = qBound(MinimumReadingMs,
                               MinimumReadingMs + qMax(0, count - 24) * 100,
                               MaximumReadingMs);
-    timing.totalMs = qMin(MaximumTotalMs, timing.revealMs + timing.readingMs);
+    timing.totalMs = qMin(MaximumTextMs, timing.revealMs + timing.readingMs);
     return timing;
 }
 
@@ -132,12 +137,80 @@ void StartupSplash::start(const SplashTiming &timing, bool animated)
         // Reduced motion changes only painting, never the calculated stay time.
         progress_ = 1.0;
     }
-    finishTimer_->start(timing_.totalMs);
+    const auto &art = UiTheme::launchArtwork();
+    if (animated_ && (!art.videoPath.isEmpty() || !art.animationPath.isEmpty()))
+        startMedia(art.videoPath, art.animationPath);
+    else
+        finishTimer_->start(timing_.totalMs);
     update();
+}
+
+void StartupSplash::startMedia(const QString &video, const QString &animation)
+{
+    elapsed_.start();
+    finishTimer_->start(MediaTimeoutMs); // Independent of codec completion or a stalled worker.
+    media_ = new SplashMedia::Player(this);
+    connect(media_, &SplashMedia::Player::frameChanged, this, qOverload<>(&StartupSplash::update));
+    connect(&UiMotion::instance(), &UiMotion::enabledChanged, this, [this](bool enabled) {
+        if (enabled || !media_ || state_ != SplashState::Showing) return;
+        if (handoff_) {
+            requestFinish(SplashFinishReason::Completed);
+            return;
+        }
+        animated_ = false;
+        animation_->stop();
+        progress_ = 1.0;
+        useStaticArtwork();
+    });
+    connect(media_, &SplashMedia::Player::unavailable, this, &StartupSplash::useStaticArtwork);
+    connect(media_, &SplashMedia::Player::completed, this, [this] {
+        // A short clip must not cut off a saved reminder. Hold its last frame
+        // for any remaining reading time, but never append a second welcome.
+        const int remaining = hasNote_ ? qMax(0, timing_.totalMs - int(elapsed_.elapsed())) : 0;
+        QTimer::singleShot(remaining, this, &StartupSplash::fadeToWorkspace);
+    });
+    media_->start(video, animation);
+}
+
+void StartupSplash::useStaticArtwork()
+{
+    media_->stop();
+    media_->deleteLater();
+    media_ = nullptr;
+    finishTimer_->start(qMax(1, timing_.totalMs - int(elapsed_.elapsed())));
+    update();
+}
+
+void StartupSplash::fadeToWorkspace()
+{
+    if (state_ != SplashState::Showing || handoff_ || !media_) return;
+    if (!isVisible() || window()->isMinimized()) {
+        requestFinish(SplashFinishReason::Completed);
+        return;
+    }
+    // Fade the complete child, including letterboxing, never the native window.
+    auto *opacity = new QGraphicsOpacityEffect(this);
+    opacity->setOpacity(1.0);
+    setGraphicsEffect(opacity);
+    handoff_ = new QPropertyAnimation(opacity, "opacity", this);
+    handoff_->setDuration(240);
+    handoff_->setStartValue(1.0);
+    handoff_->setEndValue(0.0);
+    handoff_->setEasingCurve(QEasingCurve::InOutSine);
+    connect(handoff_, &QPropertyAnimation::finished, this, [this] {
+        requestFinish(SplashFinishReason::Completed);
+    });
+    emit revealWorkspaceRequested();
+    if (state_ != SplashState::Showing) return;
+    raise();
+    setFocus(Qt::OtherFocusReason);
+    handoff_->start();
 }
 
 void StartupSplash::stopAnimationAndTimer()
 {
+    if (media_) media_->stop();
+    if (handoff_) handoff_->stop();
     animation_->stop();
     finishTimer_->stop();
     disconnect(animation_, nullptr, this, nullptr);
@@ -264,6 +337,25 @@ void StartupSplash::paintEvent(QPaintEvent *event)
     painter.fillRect(rect(), base);
     painter.setRenderHint(QPainter::Antialiasing, true);
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    if (media_) {
+        const auto &frame = media_->frame().isNull() ? art.backdrop : media_->frame();
+        if (!frame.isNull()) {
+            const QSize scaled = frame.size().scaled(size(), Qt::KeepAspectRatio);
+            painter.drawImage(QStyle::alignedRect(Qt::LeftToRight, Qt::AlignCenter, scaled, rect()), frame);
+        }
+        if (hasNote_ && textLayout_) {
+            const qreal y = height() - qMin(40, height() / 12) - textLayout_->boundingRect().height();
+            QLinearGradient veil(0, qMax(0.0, y - 90), 0, qMax(1.0, y - 4));
+            auto clear = base;
+            clear.setAlpha(0);
+            veil.setColorAt(0, clear);
+            veil.setColorAt(1, base);
+            painter.fillRect(rect(), veil);
+            painter.translate(0, y - textOrigin_.y());
+            drawText(painter);
+        }
+        return;
+    }
     const QRect icon = brandRect();
     if (!art.backdrop.isNull()) {
         const QSize scaled = art.backdrop.size().scaled(size(), Qt::KeepAspectRatioByExpanding);
@@ -308,7 +400,13 @@ void StartupSplash::paintEvent(QPaintEvent *event)
         painter.restore();
     }
 
+    drawText(painter);
+}
+
+void StartupSplash::drawText(QPainter &painter)
+{
     if (!textLayout_) return;
+    const auto &art = UiTheme::launchArtwork();
     painter.setPen(art.text.isValid() ? art.text : palette().color(QPalette::WindowText));
     if (!animated_ || progress_ >= 1.0 || graphemes_.isEmpty()) {
         // The settled and reduced-motion paths use the exact same full layout.

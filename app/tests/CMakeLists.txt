@@ -243,6 +243,13 @@ set_target_properties(HomePageTest PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<1:${CM
 add_test(NAME home_page COMMAND HomePageTest -o "${CMAKE_CURRENT_BINARY_DIR}/home-page-test/results.txt,txt" -o -,txt)
 set_tests_properties(home_page PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;PATH=${test_path}" TIMEOUT 90)
 
+add_executable(RecordPagesTest test_record_pages.cpp)
+target_link_libraries(RecordPagesTest PRIVATE OrchestrateApplication Qt6::Test)
+set_target_properties(RecordPagesTest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_CURRENT_BINARY_DIR}/record-pages-test>")
+add_test(NAME record_pages COMMAND RecordPagesTest -o "${CMAKE_CURRENT_BINARY_DIR}/record-pages-test/results.txt,txt" -o -,txt)
+set_tests_properties(record_pages PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;PATH=${test_path}" TIMEOUT 45)
+
 add_executable(StartupSplashTest test_startup_splash.cpp)
 target_link_libraries(StartupSplashTest PRIVATE OrchestrateApplication Qt6::Sql Qt6::Test)
 set_target_properties(StartupSplashTest PROPERTIES
@@ -250,7 +257,7 @@ set_target_properties(StartupSplashTest PROPERTIES
 add_test(NAME startup_splash COMMAND StartupSplashTest
     -o "${CMAKE_CURRENT_BINARY_DIR}/startup-splash-test/results.txt,txt" -o -,txt)
 set_tests_properties(startup_splash PROPERTIES
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;PATH=${test_path}" TIMEOUT 30)
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;PATH=${test_path}" TIMEOUT 60)
 
 add_executable(ConfigurableToolsTest test_configurable_tools.cpp)
 target_include_directories(ConfigurableToolsTest PRIVATE ../src)

@@ -8,6 +8,28 @@ using namespace RepositoryHelpers;
 namespace {
 QString folderOrderKey(int projectId, bool starred) { return QStringLiteral("order.folders.%1.%2").arg(projectId).arg(starred ? 1 : 0); }
 QString recordOrderKey(int projectId, int folderId) { return QStringLiteral("order.records.%1.%2").arg(projectId).arg(folderId); }
+
+// The demo importer already owns a transaction. Use a savepoint so updating
+// the title, the page order and all bodies is atomic in either context.
+template<class Write>
+bool writeRecord(const QString &connection, QString *error, Write write)
+{
+    auto db = QSqlDatabase::database(connection);
+    QSqlQuery boundary(db);
+    if (!boundary.exec("SAVEPOINT record_write")) { setError(error, boundary); return false; }
+    QSqlQuery query(db);
+    if (write(query)) {
+        if (boundary.exec("RELEASE record_write")) return true;
+        setError(error, boundary);
+    } else if (query.lastError().isValid()) {
+        setError(error, query);
+    } else if (error) {
+        *error = QStringLiteral("协作记录不存在，请重新打开项目。");
+    }
+    boundary.exec("ROLLBACK TO record_write");
+    boundary.exec("RELEASE record_write");
+    return false;
+}
 } // namespace
 
 QList<AppDatabase::Project> ProjectRepository::projects(QString *errorMessage) const
@@ -223,25 +245,30 @@ QList<AppDatabase::WorkRecord> ProjectRepository::workRecords(int projectId, QSt
     }
     QSqlQuery query(QSqlDatabase::database(connectionName_));
     query.prepare(QStringLiteral(
-        "SELECT id, project_id, content, created_at, updated_at, title, folder_id, summary "
-        "FROM project_work_records WHERE project_id = ? ORDER BY created_at DESC, id DESC"));
+        "SELECT r.id, r.project_id, r.created_at, r.updated_at, r.title, r.folder_id, p.name, p.content "
+        "FROM project_work_records r LEFT JOIN project_record_pages p ON p.record_id=r.id "
+        "WHERE r.project_id=? ORDER BY r.created_at DESC, r.id DESC, p.position"));
     query.addBindValue(projectId);
     if (!query.exec()) {
         setError(errorMessage, query);
-        return result;
+        return {};
     }
     while (query.next()) {
-        WorkRecord record;
-        record.id = query.value(0).toInt();
-        record.projectId = query.value(1).toInt();
-        record.title = query.value(5).toString();
-        record.folderId = query.value(6).toInt();
-        record.summary = query.value(7).toString();
-        record.content = query.value(2).toString();
-        record.createdAt = QDateTime::fromString(query.value(3).toString(), Qt::ISODateWithMs);
-        record.updatedAt = QDateTime::fromString(query.value(4).toString(), Qt::ISODateWithMs);
-        result.append(record);
+        const int id = query.value(0).toInt();
+        if (result.isEmpty() || result.last().id != id) {
+            WorkRecord record;
+            record.id = id;
+            record.projectId = query.value(1).toInt();
+            record.createdAt = QDateTime::fromString(query.value(2).toString(), Qt::ISODateWithMs);
+            record.updatedAt = QDateTime::fromString(query.value(3).toString(), Qt::ISODateWithMs);
+            record.title = query.value(4).toString();
+            record.folderId = query.value(5).toInt();
+            result.append(record);
+        }
+        if (!query.isNull(6))
+            result.last().pages.append({query.value(6).toString(), query.value(7).toString()});
     }
+    if (query.lastError().isValid()) { setError(errorMessage, query); return {}; }
     QSet<int> folders;
     for (const auto &record : result) folders.insert(record.folderId);
     for (int folderId : folders)
@@ -264,7 +291,7 @@ bool ProjectRepository::addWorkRecord(int projectId, const QString &title, const
     WorkRecord record;
     record.projectId = projectId;
     record.title = title;
-    record.content = content;
+    if (!content.isEmpty()) record.pages.append({QStringLiteral("正文"), content});
     record.folderId = folderId;
     return saveWorkRecord(&record, errorMessage);
 }
@@ -273,65 +300,77 @@ bool ProjectRepository::saveWorkRecord(WorkRecord *record, QString *errorMessage
 {
     if (!isOpen()) return fail(errorMessage, QStringLiteral("数据库尚未打开。"));
     if (!record) return fail(errorMessage, QStringLiteral("协作记录无效。"));
+    for (const auto &page : std::as_const(record->pages))
+        if (page.name.trimmed().isEmpty()) return fail(errorMessage, QStringLiteral("请填写页名。"));
     const QString timestamp = nowIso();
     const bool creating = record->id <= 0;
-    QSqlQuery query(QSqlDatabase::database(connectionName_));
-    if (creating) {
-        query.prepare(QStringLiteral("INSERT INTO project_work_records(project_id, title, summary, content, created_at, updated_at, folder_id) VALUES (?, ?, ?, ?, ?, ?, ?)"));
-        query.addBindValue(record->projectId);
-        query.addBindValue(text(record->title));
-        query.addBindValue(text(record->summary));
-        query.addBindValue(text(record->content));
-        query.addBindValue(timestamp);
-        query.addBindValue(timestamp);
-        query.addBindValue(record->folderId > 0 ? QVariant(record->folderId) : QVariant());
-    } else {
-        query.prepare(QStringLiteral("UPDATE project_work_records SET title = ?, summary = ?, content = ?, updated_at = ? WHERE id = ? AND project_id = ?"));
-        query.addBindValue(text(record->title));
-        query.addBindValue(text(record->summary));
-        query.addBindValue(text(record->content));
-        query.addBindValue(timestamp);
-        query.addBindValue(record->id);
-        query.addBindValue(record->projectId);
-    }
-    if (!query.exec()) { setError(errorMessage, query); return false; }
-    if (query.numRowsAffected() != 1) return fail(errorMessage, QStringLiteral("协作记录不存在，请重新打开项目。"));
-    if (creating) {
-        record->id = query.lastInsertId().toInt();
-        record->createdAt = QDateTime::fromString(timestamp, Qt::ISODateWithMs);
-    }
+    int id = record->id;
+    const bool ok = writeRecord(connectionName_, errorMessage, [&](QSqlQuery &query) {
+        if (creating) {
+            query.prepare("INSERT INTO project_work_records(project_id,title,content,created_at,updated_at,folder_id) "
+                          "VALUES(?,?,'',?,?,?)");
+            query.addBindValue(record->projectId);
+            query.addBindValue(text(record->title));
+            query.addBindValue(timestamp);
+            query.addBindValue(timestamp);
+            query.addBindValue(record->folderId > 0 ? QVariant(record->folderId) : QVariant());
+            if (!query.exec()) return false;
+            id = query.lastInsertId().toInt();
+        } else {
+            query.prepare("UPDATE project_work_records SET title=?,updated_at=? WHERE id=? AND project_id=?");
+            query.addBindValue(text(record->title));
+            query.addBindValue(timestamp);
+            query.addBindValue(id);
+            query.addBindValue(record->projectId);
+            if (!query.exec() || query.numRowsAffected() != 1) return false;
+            query.prepare("DELETE FROM project_record_pages WHERE record_id=? AND position>=?");
+            query.addBindValue(id);
+            query.addBindValue(record->pages.size());
+            if (!query.exec()) return false;
+        }
+        // A title-only edit must not rewrite the Markdown of every page.
+        query.prepare("INSERT INTO project_record_pages(record_id,position,name,content) VALUES(?,?,?,?) "
+                      "ON CONFLICT(record_id,position) DO UPDATE SET name=excluded.name,content=excluded.content "
+                      "WHERE name<>excluded.name OR content<>excluded.content");
+        int position = 0;
+        for (const auto &page : std::as_const(record->pages)) {
+            query.bindValue(0, id);
+            query.bindValue(1, position++);
+            query.bindValue(2, page.name);
+            query.bindValue(3, text(page.content));
+            if (!query.exec()) return false;
+        }
+        return true;
+    });
+    if (!ok) return false;
+    record->id = id;
     record->updatedAt = QDateTime::fromString(timestamp, Qt::ISODateWithMs);
+    if (creating) record->createdAt = record->updatedAt;
     return true;
 }
 
 bool ProjectRepository::updateWorkRecord(int id, const QString &content, QString *errorMessage)
 {
-    if (!isOpen()) {
-        return fail(errorMessage, QStringLiteral("数据库尚未打开。"));
-    }
-    QSqlQuery query(QSqlDatabase::database(connectionName_));
-    query.prepare(QStringLiteral("UPDATE project_work_records SET content = ?, updated_at = ? WHERE id = ?"));
-    query.addBindValue(content);
-    query.addBindValue(nowIso());
-    query.addBindValue(id);
-    if (!query.exec()) {
-        setError(errorMessage, query);
-        return false;
-    }
-    return true;
+    return updateWorkRecord(id, QString(), content, errorMessage);
 }
 
+// Legacy single-body callers edit only the first page, preserving its name and siblings.
 bool ProjectRepository::updateWorkRecord(int id, const QString &title, const QString &content, QString *errorMessage)
 {
     if (!isOpen()) return fail(errorMessage, QStringLiteral("数据库尚未打开。"));
-    QSqlQuery query(QSqlDatabase::database(connectionName_));
-    query.prepare(QStringLiteral("UPDATE project_work_records SET title = ?, content = ?, updated_at = ? WHERE id = ?"));
-    query.addBindValue(title.isNull() ? QStringLiteral("") : title);
-    query.addBindValue(content);
-    query.addBindValue(nowIso());
-    query.addBindValue(id);
-    if (!query.exec()) { setError(errorMessage, query); return false; }
-    return true;
+    return writeRecord(connectionName_, errorMessage, [&](QSqlQuery &query) {
+        query.prepare("UPDATE project_work_records SET title=COALESCE(?,title),updated_at=? WHERE id=?");
+        query.addBindValue(title);
+        query.addBindValue(nowIso());
+        query.addBindValue(id);
+        if (!query.exec() || query.numRowsAffected() != 1) return false;
+        query.prepare(QStringLiteral(
+            "INSERT INTO project_record_pages(record_id,position,name,content) VALUES(?,0,'正文',?) "
+            "ON CONFLICT(record_id,position) DO UPDATE SET content=excluded.content"));
+        query.addBindValue(id);
+        query.addBindValue(text(content));
+        return query.exec();
+    });
 }
 
 bool ProjectRepository::deleteWorkRecord(int id, QString *errorMessage)

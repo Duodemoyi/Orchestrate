@@ -357,12 +357,14 @@ private slots:
     {
         const auto statusIcon = UiTheme::icon(QStringLiteral("project-active"));
         const auto folderIcon = UiTheme::icon(QStringLiteral("folder"));
+        const auto recentIcon = UiTheme::accentIcon(QStringLiteral("folder"));
         const auto leftIcon = UiTheme::icon(QStringLiteral("chevron-left"));
         QCOMPARE(iconInk(statusIcon), UiTheme::Accent);
 
         for (const auto &id : {TestSkinFixture::Id, DayId}) {
             UiTheme::apply(*qApp, id, StandardLayout);
             QCOMPARE(iconInk(statusIcon), QColor(id == DayId ? DayAccent : TestSkinFixture::Accent));
+            QCOMPARE(iconInk(recentIcon), UiTheme::Accent);
             const auto ink = iconInk(folderIcon);
             QVERIFY(ink.isValid());
             QCOMPARE(iconInk(leftIcon), ink);

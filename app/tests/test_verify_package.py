@@ -114,6 +114,22 @@ class SchemaFixtures(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, "Invalid control"):
                 verify_package.verify_database(path, 13)
 
+    def test_schema14_requires_page_storage_and_cascade(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "pages.sqlite3"
+            self.create_schema11(path)
+            with closing(sqlite3.connect(path)) as connection, connection:
+                connection.execute("PRAGMA user_version=14")
+                connection.execute("CREATE TABLE clipboard_items (image_hash TEXT, image_bytes INTEGER)")
+                connection.execute("ALTER TABLE tool_commands ADD COLUMN interactive INTEGER NOT NULL DEFAULT 0")
+                connection.execute("ALTER TABLE tool_commands ADD COLUMN control INTEGER NOT NULL DEFAULT 0")
+            with self.assertRaisesRegex(AssertionError, "page storage"):
+                verify_package.verify_database(path, 14)
+            with closing(sqlite3.connect(path)) as connection, connection:
+                connection.execute("CREATE TABLE project_record_pages (record_id INTEGER REFERENCES "
+                                   "project_work_records(id) ON DELETE CASCADE, position INTEGER, name TEXT, content TEXT)")
+            self.assertEqual(verify_package.verify_database(path, 14)["schema"], 14)
+
     def test_schema10_remains_a_supported_generic_check(self):
         with tempfile.TemporaryDirectory() as temporary:
             database = Path(temporary) / "old.sqlite3"

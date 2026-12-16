@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QElapsedTimer>
 #include <QImage>
 #include <QList>
 #include <QPointF>
@@ -7,13 +8,14 @@
 
 #include <memory>
 
+namespace SplashMedia { class Player; }
 class QCloseEvent;
+class QPropertyAnimation;
 class QTextLayout;
 class QTimer;
 class QVariantAnimation;
 
-// The UI layer receives only display text and an icon. Repository access stays
-// in StartupCoordinator, so this widget can be exercised without application data.
+// Personal notes stay in StartupCoordinator. Media is taken from the active theme.
 enum class SplashFinishReason { Completed, Skipped };
 enum class SplashState { Showing, Finishing, Closed };
 
@@ -44,6 +46,7 @@ public:
 
 signals:
     void finishRequested(SplashFinishReason reason);
+    void revealWorkspaceRequested();
 
 protected:
     bool event(QEvent *event) override;
@@ -63,16 +66,24 @@ private:
 
     void start(const SplashTiming &timing, bool animated);
     void stopAnimationAndTimer();
+    void startMedia(const QString &video, const QString &animation);
+    void useStaticArtwork();
+    void fadeToWorkspace();
+    void drawText(QPainter &painter);
     void rebuildTextLayout();
     void closeForStartup();
     QRect brandRect() const;
 
+    const bool hasNote_;
     QString text_;
     QImage brand_;
     SplashState state_ = SplashState::Showing;
     SplashTiming timing_;
     QVariantAnimation *animation_ = nullptr;
     QTimer *finishTimer_ = nullptr;
+    SplashMedia::Player *media_ = nullptr;
+    QPropertyAnimation *handoff_ = nullptr;
+    QElapsedTimer elapsed_;
     std::unique_ptr<QTextLayout> textLayout_;
     QList<GraphemeLayout> graphemes_;
     QRect brandRect_;

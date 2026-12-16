@@ -304,6 +304,24 @@ void StyledTitleEdit::hideColorToolbar()
     if (colorToolbar_) colorToolbar_->hide();
 }
 
+void StyledTitleEdit::paintEvent(QPaintEvent *event)
+{
+    // NoWrap can suppress QTextEdit's native placeholder in a one-line viewport.
+    // Leave the live editor in charge of selections and IME preedit.
+    if (!hasFocus() && !composing_ && !textCursor().hasSelection()) {
+        const bool empty = snapshot_.isEmpty();
+        if (empty || (horizontalScrollBar()->maximum() > 0 && !snapshot_.contains("{color:"))) {
+            QPainter painter(viewport());
+            painter.setPen(empty ? UiTheme::Muted : UiTheme::Text);
+            const QString label = empty ? placeholderText() : snapshot_;
+            painter.drawText(viewport()->rect(), Qt::AlignLeft | Qt::AlignVCenter,
+                             fontMetrics().elidedText(label, Qt::ElideRight, viewport()->width()));
+            return;
+        }
+    }
+    QTextEdit::paintEvent(event);
+}
+
 void StyledTitleEdit::keyPressEvent(QKeyEvent *event)
 {
     if (isReadOnly()) { QTextEdit::keyPressEvent(event); return; }

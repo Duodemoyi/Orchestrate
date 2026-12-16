@@ -1,4 +1,5 @@
 #include "workspacebackground.h"
+#include "gifframes.h"
 #include "theme.h"
 
 #include <QFile>
@@ -19,48 +20,6 @@
 #endif
 
 namespace {
-// Qt normalizes even an explicit 10 ms GIF delay to 100 ms. Read the original
-// delays once, skipping palettes and compressed sub-blocks without expanding pixels.
-QList<int> gifFrameDelays(QByteArrayView gif)
-{
-    const auto byte = [&](qsizetype i) { return static_cast<quint8>(gif[i]); };
-    const auto paletteBytes = [](int flags) { return (flags & 0x80) ? 3 * (2 << (flags & 7)) : 0; };
-    if (gif.size() < 13) return {};
-    qsizetype offset = 13 + paletteBytes(byte(10));
-    QList<int> delays;
-    int pending = 0;
-    while (offset < gif.size()) {
-        const int block = byte(offset++);
-        if (block == 0x3b) return delays;
-        if (block == 0x21) {
-            if (offset >= gif.size()) return {};
-            const int label = byte(offset++);
-            if (label == 0xf9) {
-                if (gif.size() - offset < 6 || byte(offset) != 4) return {};
-                pending = (byte(offset + 2) | (byte(offset + 3) << 8)) * 10;
-            } else if (label == 0x01) {
-                pending = 0; // Plain text consumes the preceding graphic control.
-            }
-        } else if (block == 0x2c) {
-            if (gif.size() - offset < 9) return {};
-            offset += 9 + paletteBytes(byte(offset + 8));
-            if (offset >= gif.size()) return {};
-            ++offset; // LZW minimum code size, followed by the image sub-blocks.
-            delays.append(pending);
-            pending = 0;
-        } else {
-            return {};
-        }
-        int length;
-        do {
-            if (offset >= gif.size()) return {};
-            length = byte(offset++);
-            offset += length;
-        } while (length);
-    }
-    return {};
-}
-
 QImage canvasImage(const QImage &image)
 {
     return image.convertToFormat(image.hasAlphaChannel() ? QImage::Format_ARGB32_Premultiplied
@@ -233,7 +192,7 @@ void WorkspaceBackground::advance()
         if (bytes.size() > limit || bytes.isEmpty() || file.error() != QFile::NoError) { finished_ = true; return; }
         encoded_.setData(bytes);
         encoded_.open(QIODevice::ReadOnly);
-        frameDelays_ = gifFrameDelays(bytes);
+        frameDelays_ = GifFrames::delays(bytes);
     }
     QElapsedTimer work;
     work.start();

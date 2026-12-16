@@ -51,6 +51,9 @@ Orchestrate-before-restore-*/
 !/app/tests/**/*.cmake
 !/app/tests/**/CMakeLists.txt
 !/app/tests/**/README.md
+!/app/tests/fixtures/splash.mp4
+!/app/tests/fixtures/splash-900.mp4
+!/app/tests/fixtures/splash-901.mp4
 /app/tests/**/artifacts/
 /app/tests/**/diagnostics/
 /app/tests/**/__pycache__/

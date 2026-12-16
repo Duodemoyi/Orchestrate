@@ -133,7 +133,7 @@ int main(int argc, char **argv)
             const auto records = database.workRecords(1);
             require(records.size() == 1 && records.first().folderId == 0
                 && records.first().title == QStringLiteral("Existing prompt")
-                && records.first().content == QStringLiteral("Keep prompt"), QStringLiteral("v3 record was changed"));
+                && records.first().pages.first().content == QStringLiteral("Keep prompt"), QStringLiteral("v3 record was changed"));
             require(database.recordFolders(1).isEmpty(), QStringLiteral("Migration invented folders"));
         }
         require(scalar(path, QStringLiteral("PRAGMA user_version")) == AppDatabase::CurrentSchemaVersion, QStringLiteral("v3 was not upgraded"));
@@ -146,7 +146,8 @@ int main(int argc, char **argv)
 
         sql(path, {QStringLiteral("INSERT INTO project_record_folders(id,project_id,name) VALUES(10,1,'Prompts')"),
                    QStringLiteral("UPDATE projects SET completed=1 WHERE id=1"),
-                   QStringLiteral("UPDATE project_work_records SET folder_id=10 WHERE id=1"),
+                   QStringLiteral("DROP TABLE project_record_pages"),
+                   QStringLiteral("UPDATE project_work_records SET content='Keep prompt', folder_id=10 WHERE id=1"),
                    QStringLiteral("ALTER TABLE project_work_records DROP COLUMN summary"),
                    QStringLiteral("ALTER TABLE automation_tools DROP COLUMN customized"),
                    QStringLiteral("ALTER TABLE automation_tools DROP COLUMN environment"),
@@ -157,18 +158,18 @@ int main(int argc, char **argv)
             AppDatabase database;
             require(database.open(&error), error);
             auto record = database.workRecords(1).first();
-            require(record.summary.isEmpty() && record.content == QStringLiteral("Keep prompt")
+            require(record.pages.size() == 1 && record.pages.first().content == QStringLiteral("Keep prompt")
                 && record.title == QStringLiteral("Existing prompt") && record.folderId == 10,
                 QStringLiteral("v4 original record was modified"));
             require(database.projects().first().completed && database.recordFolders(1).size() == 1,
                 QStringLiteral("Project status or folders lost"));
             require(scalar(path, QStringLiteral("SELECT count(*) FROM project_work_records WHERE created_at='2026-10-03' AND updated_at='2026-10-04'")) == 1,
                 QStringLiteral("v4 migration changed timestamps"));
-            record.summary = QStringLiteral("# Key points\nKeep manual summary");
+            record.pages.append({"Key points", QStringLiteral("# Key points\nKeep manual summary")});
             require(database.saveWorkRecord(&record, &error), error);
-            require(database.updateWorkRecord(record.id, record.content, &error), error);
-            require(database.updateWorkRecord(record.id, record.title, record.content, &error), error);
-            require(database.workRecords(1).first().summary == record.summary, QStringLiteral("Legacy APIs erased summary"));
+            require(database.updateWorkRecord(record.id, record.pages.first().content, &error), error);
+            require(database.updateWorkRecord(record.id, record.title, record.pages.first().content, &error), error);
+            require(database.workRecords(1).first().pages == record.pages, QStringLiteral("Legacy APIs erased summary"));
             auto created = record; created.id = 0;
             require(database.saveWorkRecord(&created, &error) && created.id > 1, error);
             require(database.deleteWorkRecord(created.id, &error), error);
@@ -183,7 +184,8 @@ int main(int argc, char **argv)
         output << "PASS v4 summary migration, original backup, field preservation and legacy APIs" << Qt::endl;
 
         sql(path, {QStringLiteral("ALTER TABLE project_record_folders DROP COLUMN starred"),
-                   QStringLiteral("UPDATE project_work_records SET summary='Keep summary', updated_at='2026-10-04' WHERE id=1"),
+                   QStringLiteral("DROP TABLE project_record_pages"),
+                   QStringLiteral("UPDATE project_work_records SET content='Keep prompt', summary='Keep summary', updated_at='2026-10-04' WHERE id=1"),
                    QStringLiteral("ALTER TABLE automation_tools DROP COLUMN customized"),
                    QStringLiteral("ALTER TABLE automation_tools DROP COLUMN environment"),
                    QStringLiteral("ALTER TABLE tool_commands DROP COLUMN enabled"),
@@ -197,8 +199,8 @@ int main(int argc, char **argv)
             const auto record = database.workRecords(1).first();
             require(folders.size() == 1 && folders.first().id == 10 && !folders.first().starred
                 && folders.first().name == QStringLiteral("Prompts"), QStringLiteral("v5 folder migration changed classification"));
-            require(record.folderId == 10 && record.summary == QStringLiteral("Keep summary")
-                && record.title == QStringLiteral("Existing prompt") && record.content == QStringLiteral("Keep prompt")
+            require(record.folderId == 10 && record.pages.size() == 2 && record.pages.last().content == QStringLiteral("Keep summary")
+                && record.title == QStringLiteral("Existing prompt") && record.pages.first().content == QStringLiteral("Keep prompt")
                 && database.projects().first().completed, QStringLiteral("v5 migration modified user content"));
             require(database.setRecordFolderStarred(10, true, &error), error);
             require(database.recordFolders(1).first().starred, QStringLiteral("Star was not saved"));
@@ -410,14 +412,42 @@ int main(int argc, char **argv)
                 QStringLiteral("Missing original schema 12 snapshot"));
         output << "PASS schema 12 -> 13 preserves ordinary commands and original schema" << Qt::endl;
 
-        sql(path, {QStringLiteral("PRAGMA user_version = 14")});
+        sql(path, {QStringLiteral("DROP TABLE project_record_pages"),
+                   QStringLiteral("DELETE FROM project_work_records"),
+                   QStringLiteral("INSERT INTO project_work_records(id,project_id,title,content,summary,created_at,updated_at) VALUES "
+                                  "(101,1,'both','first'||char(13,10)||'second','manual','2026-10-01','2026-10-02'),"
+                                  "(102,1,'notes','','summary only','2026-10-01','2026-10-02'),"
+                                  "(103,1,'empty','','','2026-10-01','2026-10-02')"),
+                   QStringLiteral("PRAGMA user_version = 13")});
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            AppDatabase database;
+            require(database.open(&error), error);
+            const auto records = database.workRecords(1);
+            require(records.size() == 3, QStringLiteral("Missing migrated records"));
+            for (const auto &r : records) {
+                if (r.id == 101) require(r.pages.size() == 2 && r.pages.first().name == QStringLiteral("正文")
+                    && r.pages.first().content == "first\r\nsecond" && r.pages.last().name == QStringLiteral("原摘要")
+                    && r.pages.last().content == "manual", QStringLiteral("Lost body or notes"));
+                if (r.id == 102) require(r.pages.size() == 1 && r.pages.first().content == "summary only",
+                                         QStringLiteral("Summary-only record changed"));
+                if (r.id == 103) require(r.pages.isEmpty(), QStringLiteral("Migration invented a page"));
+            }
+        }
+        const auto beforePages = backups.entryList({QStringLiteral("schema-13-*.sqlite3")}, QDir::Files);
+        require(beforePages.size() == 1 && scalar(backups.filePath(beforePages.first()), "PRAGMA user_version") == 13
+            && scalar(backups.filePath(beforePages.first()), "SELECT count(*) FROM project_work_records WHERE summary='manual'") == 1
+            && scalar(backups.filePath(beforePages.first()), "SELECT count(*) FROM sqlite_master WHERE name='project_record_pages'") == 0,
+            QStringLiteral("Original schema 13 snapshot is not usable for rollback"));
+        output << "PASS schema 13 page migration, snapshot and reopen" << Qt::endl;
+
+        sql(path, {QStringLiteral("PRAGMA user_version = 15")});
         {
             AppDatabase database;
             error.clear();
             require(!database.open(&error) && !error.isEmpty(), QStringLiteral("Future schema must be rejected"));
         }
-        require(scalar(path, QStringLiteral("PRAGMA user_version")) == 14, QStringLiteral("Future schema was modified"));
-        output << "PASS future schema 14 rejection" << Qt::endl;
+        require(scalar(path, QStringLiteral("PRAGMA user_version")) == 15, QStringLiteral("Future schema was modified"));
+        output << "PASS future schema 15 rejection" << Qt::endl;
 
         require(QFile::remove(path), QStringLiteral("Cannot reset database"));
         sql(path, {QStringLiteral("CREATE TABLE project_work_records (id INTEGER PRIMARY KEY)"), QStringLiteral("PRAGMA user_version = 0")});

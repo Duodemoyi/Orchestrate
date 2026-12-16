@@ -14,6 +14,7 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QStackedWidget>
@@ -21,12 +22,30 @@
 
 namespace {
 
-QLabel *titleLabel(const QString &text, QWidget *parent)
+class RecentTitle final : public QLabel
 {
-    auto *label = new QLabel(text, parent);
-    label->setObjectName(QStringLiteral("cardTitle"));
-    return label;
-}
+    static constexpr int IconSize = 24;
+
+public:
+    RecentTitle(const QString &text, const QString &icon, QWidget *parent)
+        : QLabel(text, parent), icon_(UiTheme::accentIcon(icon))
+    {
+        setObjectName(QStringLiteral("cardTitle"));
+        setContentsMargins(IconSize + 8, 0, 0, 0);
+        setMinimumHeight(IconSize + 4);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *event) override
+    {
+        QLabel::paintEvent(event);
+        QPainter painter(this);
+        icon_.paint(&painter, QRect(0, 0, IconSize, height()));
+    }
+
+private:
+    QIcon icon_;
+};
 
 } // namespace
 
@@ -49,9 +68,9 @@ HomePage::HomePage(AppDatabase *database, QWidget *parent)
     auto *columns = new QHBoxLayout;
     columns->setSpacing(16);
     projects_ = makeSection(RecentKind::Project, QStringLiteral("最近项目"),
-                            QStringLiteral("暂无最近项目"), QStringLiteral("进入项目"), content);
+                            QStringLiteral("打开过的项目会显示在这里"), QStringLiteral("进入项目"), content);
     tools_ = makeSection(RecentKind::Tool, QStringLiteral("最近工具"),
-                         QStringLiteral("暂无最近工具"), QStringLiteral("进入工具"), content);
+                         QStringLiteral("用过的工具会显示在这里"), QStringLiteral("进入工具"), content);
     columns->addWidget(projects_.stack->parentWidget(), 1);
     columns->addWidget(tools_.stack->parentWidget(), 1);
     layout->addLayout(columns);
@@ -109,7 +128,8 @@ HomePage::Section HomePage::makeSection(RecentKind kind, const QString &title, c
     UiTheme::setSurface(card, "index");
     auto *layout = new QVBoxLayout(card);
     UiTheme::setLayoutMetrics(layout, {18, 18, 18, 18}, 10);
-    layout->addWidget(titleLabel(title, card));
+    const bool project = kind == RecentKind::Project;
+    layout->addWidget(new RecentTitle(title, project ? QStringLiteral("folder") : QStringLiteral("toolbox"), card));
 
     section.stack = new QStackedWidget(card);
     section.stack->setObjectName(QStringLiteral("recent%1Stack").arg(suffix));
@@ -126,17 +146,20 @@ HomePage::Section HomePage::makeSection(RecentKind kind, const QString &title, c
     auto *statePage = new QWidget(section.stack);
     auto *stateLayout = new QVBoxLayout(statePage);
     stateLayout->setContentsMargins(0, 12, 0, 12);
+    stateLayout->setSpacing(8);
     section.state = new QLabel(statePage);
     section.state->setObjectName(QStringLiteral("recent%1State").arg(suffix));
     section.state->setWordWrap(true);
+    section.state->setIndent(7);
     UiTheme::setRole(section.state, "muted");
     stateLayout->addWidget(section.state);
     section.action = new QPushButton(actionText, statePage);
     section.action->setObjectName(QStringLiteral("open%1Module").arg(suffix));
+    section.action->setIcon(UiTheme::accentIcon(QStringLiteral("chevron-right")));
+    section.action->setLayoutDirection(Qt::RightToLeft);
     UiTheme::setRole(section.action, "quiet");
     auto *actions = new QHBoxLayout;
     actions->addWidget(section.action);
-    const bool project = kind == RecentKind::Project;
     section.example = new QPushButton(project ? QStringLiteral("导入演示记录") : QStringLiteral("导入示例工具"), statePage);
     section.example->setObjectName(project ? "importDemoRecord" : "importExampleTool");
     section.example->setToolTip(project ? QStringLiteral("新建示例项目，查看公式、插图和文字着色。")

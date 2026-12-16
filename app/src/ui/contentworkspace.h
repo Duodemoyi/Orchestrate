@@ -11,6 +11,7 @@
 class QStackedWidget;
 class ContentWindow;
 class QLabel;
+class EditorHeader;
 
 // Opt in when leaving a page must resolve unsaved changes without closing it.
 class ContentLeaveGuard {
@@ -68,12 +69,14 @@ public:
     std::function<bool()> dirty;
     std::function<bool()> saveDraft;
     std::function<void()> resetDraft;
-    QLabel *createSaveStatus(const QString &name);
+    // Editors that provide their own title row use it in place of workspace navigation.
+    EditorHeader *createEditorHeader(QWidget *title, const QString &icon, const QString &statusName);
+    EditorHeader *editorHeader() const { return editorHeader_; }
     void updateSaveStatus(const QString &missing = QString());
     void showSaveError(const QString &error);
     void showSavedStatus(const QString &text = QStringLiteral("已保存"));
     bool confirmLeave() override;
     void reject() override;
 private:
-    QLabel *saveStatus_ = nullptr;
+    EditorHeader *editorHeader_ = nullptr;
 };

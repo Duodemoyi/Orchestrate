@@ -14,6 +14,8 @@
 #include "pages/githistorywindow.h"
 #include "pages/gitcommitdialog.h"
 #include "pages/collaborationrecorddialog.h"
+#include "pages/recordbodypages.h"
+#include <QToolButton>
 #include "update/updatewidget.h"
 #include "widgets/headingtextedit.h"
 #include "widgets/styledtitleedit.h"
@@ -171,8 +173,9 @@ static void seed() {
     project.directory=navigationRepository(); int id=0;
     if (!db.addProject(project,&id,&error)) qFatal("%s",qPrintable(error));
     AppDatabase::WorkRecord record; record.projectId=id; record.title=QStringLiteral("内容导航验收");
-    record.summary=QStringLiteral("# 验收要点\n\n返回时保留筛选与阅读位置。切换模块后草稿保持。\n\n独立打开后，可以将同一份内容收回主窗口。");
-    record.content=QStringLiteral("# 合成验收记录\n\n这份记录仅用于独立测试目录，不属于日用数据。\n\n## 操作顺序\n\n打开、编辑、返回、切换模块，再回到同一份草稿。\n\n## 公式\n\n\\(a^2+b^2=c^2\\)");
+    record.pages = {{QStringLiteral("操作要点"), {}}, {QStringLiteral("公式"), {}}};
+    record.pages.first().content=QStringLiteral("# 验收要点\n\n返回时保留筛选与阅读位置。切换模块后草稿保持。\n\n给每一页取名后，可以用左右箭头在各页之间切换。");
+    record.pages.last().content=QStringLiteral("# 合成验收记录\n\n这份记录仅用于独立测试目录，不属于日用数据。\n\n## 操作顺序\n\n打开、编辑、返回、切换模块，再回到同一份草稿。\n\n## 公式\n\n\\(a^2+b^2=c^2\\)");
     db.saveWorkRecord(&record,&error);
     AppDatabase::ClipboardItem item; item.title=QStringLiteral("验收文本（示例）");
     ClipboardContent::plainText(QStringLiteral("返回不会丢失草稿。"),&item,&error); db.saveClipboardItem(&item,&error);
@@ -1078,7 +1081,7 @@ private slots:
             QVERIFY(!collapsed->isExpanded());
         }
     }
-    void returnDetachAttachPreservesDraftAndUndo() {
+    void reopeningEditorPreservesDraftAndUndo() {
         MainWindow window; prepareWindow(window);
         window.findChildren<QPushButton*>("navButton").at(workspacePageIndex(WorkspacePage::Projects))->click();
         auto *projects=window.findChild<ProjectsPage*>(); auto *workspace=ContentWorkspace::find(projects);
@@ -1099,13 +1102,10 @@ private slots:
         window.findChildren<QPushButton*>("navButton").at(workspacePageIndex(WorkspacePage::Projects))->click();
         tree->setFocus(); QTest::keyClick(tree,Qt::Key_Return);
         QCOMPARE(window.findChildren<CollaborationRecordDialog*>().size(),1); QCOMPARE(title->text(),draft);
-        button(workspace,QStringLiteral("独立打开"))->click();
-        auto *host=window.findChild<QDialog*>("contentWindow"); QVERIFY(host); QVERIFY(host->isVisible());
-        QCOMPARE(host->findChild<CollaborationRecordDialog*>(),record);
+        QVERIFY(!record->parentWidget()->findChild<QPushButton *>("contentDetach"));
+        QVERIFY(!record->parentWidget()->findChild<QPushButton *>("contentBack"));
         window.findChildren<QPushButton*>("navButton").at(workspacePageIndex(WorkspacePage::Tools))->click();
-        window.showMinimized();
-        button(host,QStringLiteral("收回主窗口"))->click();
-        QVERIFY(!window.isMinimized());
+        window.findChildren<QPushButton*>("navButton").at(workspacePageIndex(WorkspacePage::Projects))->click();
         QCOMPARE(workspace->currentKey(),key); QVERIFY(record->isVisible()); QCOMPARE(title->text(),draft);
         QVERIFY(title->isUndoAvailable()); title->undo(); QVERIFY(title->text()!=draft); title->redo(); QCOMPARE(title->text(),draft);
         title->insert(QStringLiteral(" · 新草稿"));
@@ -1127,22 +1127,20 @@ private slots:
         AppDatabase::WorkRecord draft; draft.projectId = projectId; draft.folderId = folderId;
         CollaborationRecordDialog editor(&db, draft); editor.show(); QTest::qWait(30);
         auto *title = editor.findChild<StyledTitleEdit *>("workRecordTitle");
-        auto *status = editor.findChild<QLabel *>("recordSaveStatus");
-        auto *summary = editor.findChild<HeadingTextEdit *>("recordSummaryEditor");
-        auto *body = editor.findChild<HeadingTextEdit *>("recordBodyEditor");
-        QCOMPARE(status->text(), QStringLiteral("待填写标题"));
-        QVERIFY(status->toolTip().contains(QStringLiteral("摘要和正文可留空")));
+        auto *status = editor.findChild<QToolButton *>("recordSaveStatus");
+        QVERIFY(!editor.findChild<HeadingTextEdit *>());
+        QVERIFY(status->isHidden());
         title->setText(QStringLiteral(" \t　")); saveEditor(&editor);
         QCOMPARE(db.workRecords(projectId).size(), initialCount);
         QVERIFY(!editor.hasSaved()); QVERIFY(title->hasFocus());
         title->setText(QStringLiteral("  先记录一个标题  "));
-        QCOMPARE(status->text(), QStringLiteral("未保存 · Ctrl+S"));
+        QCOMPARE(status->text(), QStringLiteral("●"));
         saveEditor(&editor);
         QVERIFY(editor.hasSaved()); QVERIFY(editor.record().id > 0);
         QCOMPARE(editor.record().title, QStringLiteral("先记录一个标题"));
         QCOMPARE(editor.record().folderId, folderId);
-        QVERIFY(editor.record().summary.isEmpty()); QVERIFY(editor.record().content.isEmpty());
-        QCOMPARE(status->text(), QStringLiteral("已保存"));
+        QVERIFY(editor.record().pages.isEmpty());
+        QCOMPARE(status->text(), QStringLiteral("✓"));
         const int recordId = editor.record().id;
         const auto createdAt = editor.record().createdAt;
         const auto updatedAt = editor.record().updatedAt;
@@ -1155,24 +1153,24 @@ private slots:
         AppDatabase::WorkRecord persisted;
         for (const auto &record : reopened.workRecords(projectId)) if (record.id == recordId) persisted = record;
         QCOMPARE(persisted.id, recordId); QCOMPARE(persisted.title, QStringLiteral("先记录一个标题"));
-        QVERIFY(persisted.summary.isEmpty()); QVERIFY(persisted.content.isEmpty());
+        QVERIFY(persisted.pages.isEmpty());
         QCOMPARE(persisted.folderId, folderId); QCOMPARE(persisted.createdAt, createdAt);
         CollaborationRecordDialog editAgain(&reopened, persisted); editAgain.show(); QTest::qWait(30);
         title = editAgain.findChild<StyledTitleEdit *>("workRecordTitle");
-        status = editAgain.findChild<QLabel *>("recordSaveStatus");
-        summary = editAgain.findChild<HeadingTextEdit *>("recordSummaryEditor");
-        body = editAgain.findChild<HeadingTextEdit *>("recordBodyEditor");
-        QCOMPARE(status->text(), QStringLiteral("已保存"));
-        summary->setPlainText(QStringLiteral("稍后补充摘要")); saveEditor(&editAgain);
-        QCOMPARE(editAgain.record().summary, QStringLiteral("稍后补充摘要"));
-        QVERIFY(editAgain.record().content.isEmpty());
+        status = editAgain.findChild<QToolButton *>("recordSaveStatus");
+        QVERIFY(status->isHidden());
+        editAgain.findChild<QLineEdit *>("recordFirstPageName")->setText(QStringLiteral("笔记"));
+        editAgain.findChild<QPushButton *>("recordCreateFirst")->click();
+        auto *body = editAgain.findChild<RecordBodyPages *>()->currentEditor();
+        QVERIFY(body);
         body->setPlainText(QStringLiteral("稍后补充正文")); saveEditor(&editAgain);
-        QCOMPARE(editAgain.record().content, QStringLiteral("稍后补充正文"));
-        summary->setPlainText(QStringLiteral("")); body->setPlainText(QStringLiteral("")); saveEditor(&editAgain);
-        QVERIFY(editAgain.record().summary.isEmpty()); QVERIFY(editAgain.record().content.isEmpty());
+        QCOMPARE(editAgain.record().pages.first().content, QStringLiteral("稍后补充正文"));
+        body->clear(); saveEditor(&editAgain);
+        QCOMPARE(editAgain.record().pages.size(), 1);
+        QVERIFY(editAgain.record().pages.first().content.isEmpty());
         QCOMPARE(editAgain.record().id, recordId); QCOMPARE(editAgain.record().createdAt, createdAt);
         title->setText(QStringLiteral("　 \t")); saveEditor(&editAgain);
-        QCOMPARE(editAgain.record().title, persisted.title); QCOMPARE(status->text(), QStringLiteral("待填写标题"));
+        QCOMPARE(editAgain.record().title, persisted.title); QCOMPARE(status->text(), QStringLiteral("!"));
         title->setText(QStringLiteral("离开时保存的标题"));
         bool canLeave = false;
         QVERIFY(answerLeave(QMessageBox::Save, [&] { canLeave = editAgain.confirmLeave(); }));
@@ -1187,7 +1185,7 @@ private slots:
         for (auto *item : tree->findItems(QStringLiteral("离开时保存的标题"), Qt::MatchExactly | Qt::MatchRecursive)) savedItem = item;
         QVERIFY(savedItem); tree->setCurrentItem(savedItem); tree->itemDoubleClicked(savedItem, 0);
         auto *record = window.findChild<CollaborationRecordDialog *>(); QVERIFY(record);
-        QCOMPARE(record->findChild<QLabel *>("recordSaveStatus")->text(), QStringLiteral("已保存"));
+        QVERIFY(record->findChild<QToolButton *>("recordSaveStatus")->isHidden());
         capture(window, "title-only-saved");
         window.resize(980, 640); QCoreApplication::processEvents(); capture(window, "title-only-saved-compact");
         QVERIFY(ContentWorkspace::find(projects)->closeAll());
@@ -1215,17 +1213,18 @@ private slots:
         QVERIFY(record);
         auto *title = record->findChild<StyledTitleEdit *>("workRecordTitle");
         const auto verifyFonts = [&] {
-            auto *summary = record->findChild<HeadingTextEdit *>("recordSummaryEditor");
-            auto *body = record->findChild<HeadingTextEdit *>("recordBodyEditor");
-            auto *preview = summary->findChild<QTextEdit *>("headingPreview");
-            QCOMPARE(preview->font().pointSizeF(), 24.0);
-            QCOMPARE(preview->document()->find(QStringLiteral("返回时")).charFormat().fontPointSize(), 24.0);
-            QCOMPARE(summary->findChild<QPlainTextEdit *>("headingSource")->font().pointSizeF(), 24.0);
-            // Body has not been shown yet; its font is restored when selected.
-            auto *sections = record->findChild<QTabBar *>("recordSectionTabs");
-            sections->setCurrentIndex(1); QCoreApplication::processEvents();
-            QCOMPARE(body->findChild<QTextEdit *>("headingPreview")->font().pointSizeF(), 20.0);
-            sections->setCurrentIndex(0);
+            auto *pages = record->findChild<RecordBodyPages *>();
+            auto *first = pages->currentEditor();
+            QVERIFY(first);
+            QCOMPARE(first->findChild<QTextEdit *>("headingPreview")->font().pointSizeF(), 20.0);
+            QCOMPARE(first->findChild<QPlainTextEdit *>("headingSource")->font().pointSizeF(), 20.0);
+            if (pages->pages().size() > 1) {
+                record->findChild<QToolButton *>("recordNextPage")->click();
+                QCoreApplication::processEvents();
+                QCOMPARE(pages->currentEditor()->findChild<QTextEdit *>("headingPreview")->font().pointSizeF(), 20.0);
+                record->findChild<QToolButton *>("recordPreviousPage")->click();
+                QCOMPARE(first, pages->currentEditor());
+            }
         };
         verifyFonts();
         const auto original = title->text();
@@ -1240,8 +1239,8 @@ private slots:
         }
         QCOMPARE(stack->currentWidget(), workspace);
         QVERIFY(hasNavigationMarker(*sidebar, *nav.at(workspacePageIndex(WorkspacePage::Projects))));
-        // Both the visible back button and its keyboard shortcut use the guard.
-        QVERIFY(answerLeave(QMessageBox::Cancel, [&] { button(workspace, QStringLiteral("返回"))->click(); }));
+        // Both the single close button and the workspace shortcut use the guard.
+        QVERIFY(answerLeave(QMessageBox::Cancel, [&] { button(workspace, QStringLiteral("关闭"))->click(); }));
         window.activateWindow(); QTest::qWait(30); title->setFocus();
         QVERIFY(answerLeave(QMessageBox::Discard, [&] { QTest::keyClick(title, Qt::Key_Left, Qt::AltModifier); }));
         QVERIFY(projects->isVisible()); QCOMPARE(title->text(), original);
@@ -1281,9 +1280,11 @@ private slots:
         QTest::keyClick(title, Qt::Key_S, Qt::ControlModifier);
         QCOMPARE(record->record().title, title->text()); QVERIFY(!title->isReadOnly());
         const auto aligned = [&] {
-            auto *tabs=record->findChild<QTabBar *>("recordSectionTabs");
-            auto *summary=record->findChild<HeadingTextEdit *>("recordSummaryEditor");
-            QCOMPARE(tabs->mapTo(record,tabs->tabRect(1).topRight()).x(),summary->mapTo(record,summary->rect().topRight()).x());
+            auto *next = record->findChild<QToolButton *>("recordNextPage");
+            auto *close = record->findChild<QPushButton *>("contentClose");
+            QVERIFY(next->isVisible() && close->isVisible());
+            QCOMPARE(title->mapTo(record, title->rect().center()).y(), next->mapTo(record, next->rect().center()).y());
+            QVERIFY(next->mapTo(record, next->rect().topRight()).x() < close->mapTo(record, QPoint()).x());
         };
         aligned(); capture(window, "record-summary");
         window.resize(980,640); QCoreApplication::processEvents(); aligned(); capture(window, "record-summary-compact");
@@ -1298,12 +1299,9 @@ private slots:
         QVERIFY(answerLeave(QMessageBox::Cancel, [&] { button(workspace, QStringLiteral("关闭"))->click(); }));
         QVERIFY(record->isVisible());
 
-        // Detach/attach moves the same editor; only closing it asks to save.
-        button(workspace, QStringLiteral("独立打开"))->click();
-        auto *host = window.findChild<QDialog *>("contentWindow"); QVERIFY(host && host->isVisible());
         verifyFonts();
-        QVERIFY(answerLeave(QMessageBox::Cancel, [&] { host->close(); })); QVERIFY(host->isVisible());
-        QVERIFY(answerLeave(QMessageBox::Save, [&] { host->close(); })); QVERIFY(!host->isVisible());
+        QVERIFY(answerLeave(QMessageBox::Save, [&] { button(workspace, QStringLiteral("关闭"))->click(); }));
+        QVERIFY(workspace->currentKey().isEmpty());
         QVERIFY(workspace->closeAll());
     }
     void gitDetailsStayInTheSameSurface() {
@@ -1383,13 +1381,17 @@ private slots:
         auto *editor=workspace->content(workspace->currentKey()); auto *draft=dynamic_cast<DraftDialog *>(editor); QVERIFY(draft);
         auto *title=editor->findChild<QLineEdit *>("clipboardItemTitle"); QVERIFY(title);
         auto *plain=editor->findChild<QPlainTextEdit *>("clipboardItemBody"); QVERIFY(plain);
-        auto *status=editor->findChild<QLabel *>("clipboardEditorError"); QVERIFY(status);
+        auto *status=editor->findChild<QToolButton *>("clipboardEditorError"); QVERIFY(status);
+        QVERIFY(!editor->findChild<RecordBodyPages *>());
+        QVERIFY(!editor->parentWidget()->findChild<QPushButton *>("contentDetach"));
+        QVERIFY(!editor->parentWidget()->findChild<QPushButton *>("contentBack"));
         QVERIFY(!editor->findChild<QDialogButtonBox *>()); QVERIFY(!title->isReadOnly());
         title->setText(QStringLiteral("统一编辑测试")); plain->setPlainText(QStringLiteral("保存后继续编辑\n第二行正文"));
-        QCOMPARE(status->text(),QStringLiteral("未保存 · Ctrl+S"));
+        QCOMPARE(status->text(),QStringLiteral("●"));
+        capture(window, "clipboard-editor");
         QVERIFY(status->mapTo(editor,QPoint(0,0)).y()< plain->y());
         saveEditor(editor); QVERIFY(editor->isVisible()); QVERIFY(!draft->dirty());
-        QCOMPARE(status->text(),QStringLiteral("已保存"));
+        QCOMPARE(status->text(),QStringLiteral("✓"));
         const auto key=workspace->currentKey(); QVERIFY(!key.contains("new"));
         const auto savedBody=plain->toPlainText(); const auto savedTitle=title->text();
         title->setText(savedTitle+" draft"); plain->setPlainText("changed body");
@@ -1400,22 +1402,22 @@ private slots:
         plain->setPlainText("saved while leaving");
         QVERIFY(answerLeave(QMessageBox::Save,[&]{nav.at(workspacePageIndex(WorkspacePage::Projects))->click();})); QVERIFY(!draft->dirty()); nav.at(module)->click();
         QCOMPARE(workspace->currentKey(),key); QCOMPARE(plain->toPlainText(),QString("saved while leaving"));
-        plain->setPlainText("detached draft"); button(workspace,QStringLiteral("独立打开"))->click();
-        auto *host=window.findChild<QDialog *>("contentWindow"); QVERIFY(host && host->isVisible());
-        QVERIFY(answerLeave(QMessageBox::Cancel,[&]{host->close();})); QCOMPARE(plain->toPlainText(),QString("detached draft"));
+        plain->setPlainText("embedded draft");
+        auto *close = editor->findChild<QPushButton *>("contentClose");
+        QVERIFY(answerLeave(QMessageBox::Cancel,[&]{close->click();})); QCOMPARE(plain->toPlainText(),QString("embedded draft"));
         saveEditor(editor); QVERIFY(!draft->dirty()); QVERIFY(editor->isVisible());
-        plain->setPlainText("discard on detached close");
-        QVERIFY(answerLeave(QMessageBox::Discard,[&]{host->close();})); QVERIFY(!host->isVisible());
+        plain->setPlainText("discard on close");
+        QVERIFY(answerLeave(QMessageBox::Discard,[&]{close->click();})); QVERIFY(!editor->isVisible());
         QVERIFY(workspace->closeAll());
     }
     void attachingProtectsOtherModuleDraft() {
         MainWindow window; prepareWindow(window); const auto nav=window.findChildren<QPushButton *>("navButton");
         auto *projects=window.findChild<ProjectsPage *>(); auto *pw=ContentWorkspace::find(projects);
         nav.at(workspacePageIndex(WorkspacePage::Projects))->click();
-        button(projects,QStringLiteral("添加记录"))->click();
-        auto *record=pw->content(pw->currentKey());
-        record->findChild<StyledTitleEdit *>("workRecordTitle")->setText("record draft");
-        record->findChild<HeadingTextEdit *>("recordSummaryEditor")->setPlainText("record body");
+        // A detachable content page still has to protect a clipboard draft when returning.
+        auto *record = new QDialog;
+        record->setWindowTitle("Project details");
+        pw->present("project/test", record, projects);
         button(pw,QStringLiteral("独立打开"))->click(); auto *host=window.findChild<QDialog *>("contentWindow"); QVERIFY(host);
         nav.at(workspacePageIndex(WorkspacePage::Clipboard))->click(); auto *clipboard=window.findChild<ClipboardPage *>(); auto *bw=ContentWorkspace::find(clipboard);
         clipboard->findChild<QPushButton *>("clipboardNewItem")->click();
@@ -1426,7 +1428,7 @@ private slots:
         QVERIFY(answerLeave(QMessageBox::Discard,[&]{button(host,QStringLiteral("收回主窗口"))->click();}));
         QVERIFY(!host->isVisible()); QVERIFY(record->isVisible()); QVERIFY(nav.at(workspacePageIndex(WorkspacePage::Projects))->isChecked());
         QVERIFY(!dynamic_cast<DraftDialog *>(clip)->dirty());
-        saveEditor(record); QVERIFY(pw->closeAll()); QVERIFY(bw->closeAll());
+        QVERIFY(pw->closeAll()); QVERIFY(bw->closeAll());
     }
     void repeatedContentLifecycle() {
         MainWindow window; prepareWindow(window);
@@ -1439,11 +1441,8 @@ private slots:
             nav.at(workspacePageIndex(WorkspacePage::Projects))->click(); auto *tree=projects->findChild<QTreeWidget*>("workRecordList");
             tree->setCurrentItem(tree->topLevelItem(0)); tree->itemDoubleClicked(tree->currentItem(),0);
             QPointer<QDialog> record=pw->content(pw->currentKey()); QVERIFY(record);
-            button(pw,QStringLiteral("独立打开"))->click();
-            auto *host=window.findChild<QDialog*>("contentWindow");
-            // Find only the live host; a previously closed one may await deferred deletion.
-            for (auto *candidate:window.findChildren<QDialog*>("contentWindow")) if(candidate->isVisible())host=candidate;
-            QVERIFY(host && host->isVisible()); host->close();
+            button(pw,QStringLiteral("关闭"))->click();
+            QVERIFY(pw->currentKey().isEmpty());
             QTRY_VERIFY(projects->findChild<QPushButton*>("gitHistoryButton")->isEnabled());
             projects->findChild<QPushButton*>("gitHistoryButton")->click();
             auto *history=qobject_cast<GitHistoryWindow*>(pw->content(pw->currentKey())); QVERIFY(history);
@@ -1456,9 +1455,6 @@ private slots:
             QVERIFY(pw->closeAll()); QVERIFY(pw->closeAll());
             nav.at(workspacePageIndex(WorkspacePage::Clipboard))->click(); clipboard->findChild<QPushButton*>("clipboardNewItem")->click();
             QPointer<QDialog> draft=bw->content(bw->currentKey()); QVERIFY(draft);
-            button(bw,QStringLiteral("独立打开"))->click();
-            for(auto *candidate:window.findChildren<QDialog*>("contentWindow")) if(candidate->isVisible())host=candidate;
-            button(host,QStringLiteral("收回主窗口"))->click();
             draft->setFocus(); QTest::keyClick(draft,Qt::Key_Escape);
             QVERIFY(bw->currentKey().isEmpty());
             window.findChild<QAbstractButton *>("closeToTrayEnabled")->setChecked(true);

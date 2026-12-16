@@ -1,3 +1,4 @@
+#include <QToolButton>
 #include "mainwindow.h"
 #include "imagemaintenance.h"
 #include "widgets/recordimagestore.h"
@@ -224,8 +225,11 @@ private slots:
             file.write("fixture");
         }
         QVERIFY(sql("INSERT INTO projects(name,created_at,updated_at) VALUES('demo','t','t')"));
-        QVERIFY2(sql(QString("INSERT INTO project_work_records(project_id,title,summary,content,created_at,updated_at) "
-                             "VALUES(1,'note','![image](record-image:%1)','','t','t')").arg(keep)), qPrintable(error));
+        AppDatabase::WorkRecord note;
+        note.projectId = 1;
+        note.title = "note";
+        note.pages = {{"first", "plain text"}, {"second", QString("![image](record-image:%1)").arg(keep)}};
+        QVERIFY2(db->saveWorkRecord(&note, &error), qPrintable(error));
         ImageMaintenance cancelled(path);
         cancelled.stop();
         cancelled.start();
@@ -939,7 +943,7 @@ private slots:
         QVERIFY(sql("ALTER TABLE automation_tools DROP COLUMN customized")); QVERIFY(sql("ALTER TABLE automation_tools DROP COLUMN environment")); QVERIFY(sql("ALTER TABLE tool_commands DROP COLUMN enabled")); QVERIFY(sql("ALTER TABLE tool_commands DROP COLUMN position"));
         QVERIFY(sql("PRAGMA user_version=6")); db.reset(); db=std::make_unique<AppDatabase>(); QVERIFY2(db->open(&error),qPrintable(error));
         QCOMPARE(db->clipboardTabs().size(),1); QCOMPARE(db->clipboardTabs().first().name,QString("历史"));
-        QCOMPARE(db->workRecords(projectId).first().content,QStringLiteral("原来的记录"));
+        QCOMPARE(db->workRecords(projectId).first().pages.first().content,QStringLiteral("原来的记录"));
         const QDir backup(qApp->applicationDirPath()+"/data/backups"); QCOMPARE(backup.entryList({"schema-6-*.sqlite3"},QDir::Files).size(),1);
         const auto count=backup.entryList(QDir::Files).size(); db.reset(); db=std::make_unique<AppDatabase>(); QVERIFY(db->open(&error));
         QCOMPARE(backup.entryList(QDir::Files).size(),count);
@@ -1215,9 +1219,9 @@ private slots:
             saveEditor(dialog);
             QApplication::clipboard()->setText("copy during failed edit"); QTest::qWait(180);
             failedSaveProtected=dialog->isVisible() && body->toPlainText()=="edited and retained" && db->clipboardItem(ids.first()).id
-                && dialog->findChild<QLabel *>("clipboardEditorError")->text()==QStringLiteral("保存失败");
+                && dialog->findChild<QToolButton *>("clipboardEditorError")->text()==QStringLiteral("!");
             sql("DROP TRIGGER fail_edit_capacity"); saveEditor(dialog);
-            saved=dialog->isVisible() && dialog->findChild<QLabel *>("clipboardEditorError")->text()==QStringLiteral("已保存");
+            saved=dialog->isVisible() && dialog->findChild<QToolButton *>("clipboardEditorError")->text()==QStringLiteral("✓");
             if(dialog->isVisible()) dialog->done(QDialog::Rejected);
         });
         page.findChild<QPushButton *>("clipboardEditItem")->click(); QVERIFY(survived); QVERIFY(failedSaveProtected); QVERIFY(saved);
@@ -1416,7 +1420,7 @@ private slots:
             dialog->reject(); protectedDraft=dialog->isVisible() && body->toPlainText()=="draft to preserve";
             sql("CREATE TRIGGER fail_edit BEFORE UPDATE ON clipboard_items BEGIN SELECT RAISE(ABORT,'test save failure'); END");
             saveEditor(dialog);
-            failedSavePreserved=dialog->isVisible() && body->toPlainText()=="draft to preserve" && dialog->findChild<QLabel *>("clipboardEditorError")->text()==QStringLiteral("保存失败");
+            failedSavePreserved=dialog->isVisible() && body->toPlainText()=="draft to preserve" && dialog->findChild<QToolButton *>("clipboardEditorError")->text()==QStringLiteral("!");
             sql("DROP TRIGGER fail_edit");
             QTimer::singleShot(0,[&] { auto *message=qobject_cast<QMessageBox *>(QApplication::activeModalWidget()); if (message) message->button(QMessageBox::Discard)->click(); });
             dialog->reject();
@@ -1718,7 +1722,7 @@ private slots:
             const auto entries = db->clipboardItems(1, 0);
             if (entries.size() == 1) createdId = entries.first().id;
             createSeen = createdId > 0 && db->clipboardItem(createdId).text == text
-                && dialog->findChild<QLabel *>("clipboardEditorError")->text() == QStringLiteral("已保存");
+                && dialog->findChild<QToolButton *>("clipboardEditorError")->text() == QStringLiteral("✓");
             dialog->reject();
         });
         page.findChild<QPushButton *>("clipboardNewItem")->click();
@@ -1741,7 +1745,7 @@ private slots:
             body->setPlainText(editedText);
             editLayoutOk = editLayoutOk && ordinaryLayout(body, editedText);
             saveEditor(dialog);
-            editSeen = dialog->findChild<QLabel *>("clipboardEditorError")->text() == QStringLiteral("已保存")
+            editSeen = dialog->findChild<QToolButton *>("clipboardEditorError")->text() == QStringLiteral("✓")
                 && db->clipboardItem(createdId).text == editedText;
             dialog->reject();
         });
@@ -1932,7 +1936,7 @@ private slots:
         });
         page->findChild<QPushButton *>("clipboardNewItem")->click(); QTRY_VERIFY(editorSeen);
         QCOMPARE(window.findChild<QPlainTextEdit *>("clipboardItemBody")->font().pointSizeF(), 20.0);
-        QCOMPARE(window.findChild<QDialog *>("clipboardEditor")->findChild<QLabel *>("clipboardEditorError")->text(),QStringLiteral("已保存"));
+        QCOMPARE(window.findChild<QDialog *>("clipboardEditor")->findChild<QToolButton *>("clipboardEditorError")->text(),QStringLiteral("✓"));
         if (qEnvironmentVariableIsSet("ORCHESTRATE_CLIPBOARD_LAYOUT_REVIEW")) {
             QTest::qWait(30); window.grab().save(qApp->applicationDirPath()+"/artifacts/clipboard-editor.png");
             qInfo() << "Clipboard editor point size" << window.findChild<QPlainTextEdit *>("clipboardItemBody")->font().pointSizeF();

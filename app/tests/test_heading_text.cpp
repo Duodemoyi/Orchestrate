@@ -7,6 +7,7 @@
 #include "ui/theme.h"
 #include "platform/fileaccess.h"
 #include "pages/collaborationrecorddialog.h"
+#include "pages/recordbodypages.h"
 #include "update/updatewidget.h"
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -172,9 +173,6 @@ void interact(const QString &title, const std::function<void(QDialog &)> &handle
             // Hosted editors keep saved content open; finish the legacy one-shot interaction.
             if (!dialog->isWindow() && dialog->isVisible() && dialog->property("contentKey").isValid()
                 && dialog->objectName()!=QStringLiteral("collaborationRecordDialog")) dialog->QDialog::reject();
-            // Saving a collaboration record keeps it open and editable.
-            if (dialog->objectName() == QStringLiteral("collaborationRecordDialog") && dialog->isVisible()
-                && dialog->findChild<QLabel *>("recordSaveStatus")->text() == QStringLiteral("已保存")) dialog->reject();
         }
         catch (const std::exception &failure) {
             error = QString::fromUtf8(failure.what());
@@ -191,7 +189,12 @@ HeadingTextEdit *dialogEditor(QDialog &dialog)
 {
     HeadingTextEdit *editor = nullptr;
     if (qobject_cast<CollaborationRecordDialog *>(&dialog)) {
-        editor = dialog.findChild<HeadingTextEdit *>("recordBodyEditor");
+        auto *pages = dialog.findChild<RecordBodyPages *>();
+        if (pages->pages().isEmpty()) {
+            dialog.findChild<QLineEdit *>("recordFirstPageName")->setText(QStringLiteral("要点"));
+            dialog.findChild<QPushButton *>("recordCreateFirst")->click();
+        }
+        editor = pages->currentEditor();
     } else {
         editor = dialog.findChild<HeadingTextEdit *>();
     }
@@ -240,14 +243,6 @@ void enterEdit(HeadingTextEdit *editor)
             require(!editor->findChild<QTabBar *>("headingModeTabs")->isVisible(),QStringLiteral("Mode tabs still visible"));
             return;
         }
-    }
-    CollaborationRecordDialog *record=nullptr;
-    for (auto *parent=editor->parentWidget(); parent; parent=parent->parentWidget())
-        if ((record=qobject_cast<CollaborationRecordDialog*>(parent))) break;
-    if (record) {
-        record->findChild<QTabBar *>("recordSectionTabs")->setCurrentIndex(1);
-        require(!editor->isPreviewMode(), QStringLiteral("Record must open directly editable"));
-        return;
     }
     require(editor->isPreviewMode(),QStringLiteral("Existing record did not open in preview"));
     auto *preview=editor->findChild<QTextEdit *>(QStringLiteral("headingPreview"));
@@ -645,6 +640,12 @@ private slots:
         for (const QSize size : {QSize(1180,760), QSize(980,640)}) {
             window.resize(size);
             QCoreApplication::processEvents();
+            // Leave room for the focus ring between the window edge and the header separator.
+            toggle->setFocus(Qt::TabFocusReason);
+            const auto headerArea = header->contentsRect();
+            QVERIFY(toggle->geometry().top() - headerArea.top() >= 3);
+            QVERIFY(headerArea.bottom() - toggle->geometry().bottom() >= 3);
+            QVERIFY(toggle->width() >= 32 && toggle->height() >= 30);
             const QPoint togglePosition = toggle->mapTo(&window, QPoint());
             for (int collapsed = 0; collapsed < 2; ++collapsed) {
                 // Cover every page once. Projects and Settings exercise the layouts
@@ -861,14 +862,14 @@ private slots:
         QVERIFY(!database_->reorderRecordFolders(p1,false,{f2,f1}));
         AppDatabase::WorkRecord a,b,c;
         a.projectId=b.projectId=c.projectId=p1; a.folderId=b.folderId=f2;
-        a.title="A"; b.title="B"; c.title="Root"; a.content=sample; a.summary="Keep summary";
+        a.title="A"; b.title="B"; c.title="Root"; a.pages={{"body",sample},{"notes","Keep summary"}};
         QVERIFY(database_->saveWorkRecord(&a)); QVERIFY(database_->saveWorkRecord(&b)); QVERIFY(database_->saveWorkRecord(&c));
         QVERIFY(database_->reorderWorkRecords(p1,f2,{a.id,b.id}));
         QVERIFY(!database_->reorderWorkRecords(p1,f2,{a.id,c.id}));
         QVERIFY(!database_->reorderWorkRecords(p2,f2,{a.id,b.id}));
         const auto rows=database_->workRecords(p1);
         auto kept=std::find_if(rows.begin(),rows.end(),[&](const auto &r){return r.id==a.id;});
-        QCOMPARE(kept->content,a.content); QCOMPARE(kept->summary,a.summary); QCOMPARE(kept->updatedAt,a.updatedAt);
+        QCOMPARE(kept->pages,a.pages); QCOMPARE(kept->updatedAt,a.updatedAt);
         {
             AppDatabase reopened; QVERIFY(reopened.open());
             QCOMPARE(ids(reopened.projects()), (QList<int>{p1,p2,p3}));
@@ -1128,7 +1129,7 @@ private slots:
             QVERIFY(database_->addRecordFolder(project, name, &folder));
             AppDatabase::WorkRecord record;
             record.projectId = project; record.folderId = folder;
-            record.title = name + " record"; record.content = "body";
+            record.title = name + " record"; record.pages = {{"Page","body"}};
             QVERIFY(database_->saveWorkRecord(&record));
         }
         ProjectsPage page(database_.get()); page.resize(1000, 700); page.show();
@@ -1150,6 +1151,17 @@ private slots:
         }
     }
 
+    static HeadingTextEdit *turnPage(QDialog &dialog, int position)
+    {
+        for (auto *number : dialog.findChildren<QToolButton *>("recordPageNumber")) {
+            if (!number->isHidden() && number->property("page").toInt() == position) {
+                number->click();
+                return dialog.findChild<RecordBodyPages *>()->currentEditor();
+            }
+        }
+        return nullptr;
+    }
+
     void collaborationDirectEditingAndSelectionCopy()
     {
         int project = 0;
@@ -1157,19 +1169,18 @@ private slots:
         AppDatabase::WorkRecord record;
         record.projectId = project;
         record.title = QStringLiteral("项目初始化与约束检查");
-        record.summary = QStringLiteral("## 使用场景\n用于接手项目时梳理目标、目录和验证方式。\n\n## 关键要求\n先阅读现有约定，保留用户的改动。\n确认运行入口，列出完成标准。\n");
-        for (int i = 0; i < 45; ++i) record.summary += QStringLiteral("要点 %1：记录需要保留的约束。\n").arg(i + 1);
-        record.content = QStringLiteral("## 完整提示词\r\n  原始缩进与 CRLF\r\n");
-        for (int i = 0; i < 500; ++i) record.content += QStringLiteral("第 %1 行：保持原文 $() <html> **文本**。\r\n").arg(i + 1);
+        record.pages = {{QStringLiteral("要点"), {}}, {QStringLiteral("提示词"), {}}};
+        record.pages.first().content = QStringLiteral("## 使用场景\n用于接手项目时梳理目标、目录和验证方式。\n\n## 关键要求\n先阅读现有约定，保留用户的改动。\n确认运行入口，列出完成标准。\n");
+        for (int i = 0; i < 45; ++i) record.pages.first().content += QStringLiteral("要点 %1：记录需要保留的约束。\n").arg(i + 1);
+        record.pages.last().content = QStringLiteral("## 完整提示词\r\n  原始缩进与 CRLF\r\n");
+        for (int i = 0; i < 500; ++i) record.pages.last().content += QStringLiteral("第 %1 行：保持原文 $() <html> **文本**。\r\n").arg(i + 1);
         QVERIFY(database_->saveWorkRecord(&record));
         MainWindow window;
         CollaborationRecordDialog dialog(database_.get(), record, &window);
         dialog.show(); QTest::qWait(20);
-        auto *tabs = dialog.findChild<QTabBar *>("recordSectionTabs");
-        auto *summary = dialog.findChild<HeadingTextEdit *>("recordSummaryEditor");
-        auto *body = dialog.findChild<HeadingTextEdit *>("recordBodyEditor");
+        auto *summary = dialogEditor(dialog);
+        QCOMPARE(dialog.findChildren<HeadingTextEdit *>().size(), 1);
         auto *title = dialog.findChild<StyledTitleEdit *>("workRecordTitle");
-        QCOMPARE(tabs->count(), 2); QCOMPARE(tabs->tabText(0), QStringLiteral("摘要")); QCOMPARE(tabs->currentIndex(), 0);
         QVERIFY(!summary->isPreviewMode()); QVERIFY(!title->isReadOnly());
         QVERIFY(!dialog.findChild<QPushButton *>("editRecord"));
         QVERIFY(!dialog.findChild<QPushButton *>("copyRecordBody"));
@@ -1177,14 +1188,13 @@ private slots:
         QVERIFY(!dialog.findChild<QPushButton *>("saveRecord"));
         for (auto *mode : dialog.findChildren<QTabBar *>("headingModeTabs")) QVERIFY(!mode->isVisible());
         auto *summaryPreview = summary->findChild<QTextEdit *>("headingPreview");
-        auto *bodyPreview = body->findChild<QTextEdit *>("headingPreview");
-        QVERIFY(bodyPreview->toPlainText().isEmpty());
         QCOMPARE(summaryPreview->document()->firstBlock().text(), QStringLiteral("使用场景"));
         QCOMPARE(summaryPreview->verticalScrollBar()->value(), 0);
         capture(dialog, QStringLiteral("collaboration-summary-reading"));
         summaryPreview->verticalScrollBar()->setValue(summaryPreview->verticalScrollBar()->maximum() / 2);
         const int summaryScroll = summaryPreview->verticalScrollBar()->value();
-        tabs->setCurrentIndex(1); QCoreApplication::processEvents();
+        auto *body = turnPage(dialog, 1); QCoreApplication::processEvents();
+        auto *bodyPreview = body->findChild<QTextEdit *>("headingPreview");
         QVERIFY(!body->isPreviewMode()); QVERIFY(bodyPreview->toPlainText().contains(QStringLiteral("第 500 行")));
         QCOMPARE(bodyPreview->document()->firstBlock().text(), QStringLiteral("完整提示词"));
         QCOMPARE(bodyPreview->verticalScrollBar()->value(), 0);
@@ -1193,33 +1203,33 @@ private slots:
         auto cursor = bodyPreview->textCursor(); cursor.clearSelection(); bodyPreview->setTextCursor(cursor);
         bodyPreview->verticalScrollBar()->setValue(bodyPreview->verticalScrollBar()->maximum() / 2);
         const int bodyScroll = bodyPreview->verticalScrollBar()->value();
-        tabs->setCurrentIndex(0); QCOMPARE(summaryPreview->verticalScrollBar()->value(), summaryScroll);
-        tabs->setCurrentIndex(1); QCOMPARE(bodyPreview->verticalScrollBar()->value(), bodyScroll);
-        tabs->setCurrentIndex(0); summary->setFocus();
+        turnPage(dialog, 0); QCOMPARE(summaryPreview->verticalScrollBar()->value(), summaryScroll);
+        turnPage(dialog, 1); QCOMPARE(bodyPreview->verticalScrollBar()->value(), bodyScroll);
+        turnPage(dialog, 0); summary->setFocus();
         QVERIFY(summary->findChild<QTextEdit *>("headingPreview")->hasFocus());
-        QCOMPARE(summary->findChild<QPlainTextEdit *>("headingSource")->accessibleName(), QStringLiteral("摘要原文"));
+        QCOMPARE(summary->findChild<QPlainTextEdit *>("headingSource")->accessibleName(), QStringLiteral("要点原文"));
         title->setText(QStringLiteral("更新后的项目初始化提示词"));
-        QCOMPARE(dialog.findChild<QLabel *>("recordSaveStatus")->text(), QStringLiteral("未保存 · Ctrl+S"));
+        QCOMPARE(dialog.findChild<QToolButton *>("recordSaveStatus")->text(), QStringLiteral("●"));
         auto *summarySource = summary->findChild<QPlainTextEdit *>("headingSource");
         summarySource->moveCursor(QTextCursor::End); summarySource->insertPlainText(QStringLiteral("\n新增摘要要点"));
         const auto newSummary = summary->toPlainText();
-        tabs->setCurrentIndex(1); QVERIFY(!body->isPreviewMode());
-        tabs->setCurrentIndex(0); QVERIFY(summarySource->document()->isUndoAvailable());
+        turnPage(dialog, 1); QVERIFY(!body->isPreviewMode());
+        turnPage(dialog, 0); QVERIFY(summarySource->document()->isUndoAvailable());
         QCOMPARE(summary->toPlainText(), newSummary);
         capture(dialog, QStringLiteral("collaboration-summary-editing"));
         saveDialog(dialog);
         QVERIFY(dialog.isVisible()); QVERIFY(dialog.hasSaved()); QVERIFY(!title->isReadOnly());
         auto stored = database_->workRecords(project).first();
-        QCOMPARE(stored.content, record.content); // Summary-only edit preserves exact CRLF body.
-        QCOMPARE(stored.summary, newSummary); QCOMPARE(stored.createdAt, record.createdAt);
-        tabs->setCurrentIndex(1);
+        QCOMPARE(stored.pages.last().content, record.pages.last().content); // Summary-only edit preserves exact CRLF body.
+        QCOMPARE(stored.pages.first().content, newSummary); QCOMPARE(stored.createdAt, record.createdAt);
+        turnPage(dialog, 1);
         auto *bodySource = body->findChild<QPlainTextEdit *>("headingSource");
         bodySource->moveCursor(QTextCursor::End); bodySource->insertPlainText(QStringLiteral("追加的正文"));
         const auto newBody = body->toPlainText();
-        tabs->setCurrentIndex(0); tabs->setCurrentIndex(1);
+        turnPage(dialog, 0); turnPage(dialog, 1);
         QCOMPARE(body->toPlainText(), newBody); QVERIFY(bodySource->document()->isUndoAvailable());
         saveDialog(dialog);
-        QCOMPARE(database_->workRecords(project).first().content, newBody);
+        QCOMPARE(database_->workRecords(project).first().pages.last().content, newBody);
         bodyPreview->verticalScrollBar()->setValue(bodyPreview->verticalScrollBar()->maximum() / 2);
         const int savedBodyScroll = bodyPreview->verticalScrollBar()->value();
         title->setText(QStringLiteral("只取消标题"));
@@ -1227,47 +1237,40 @@ private slots:
         QCOMPARE(bodyPreview->verticalScrollBar()->value(), savedBodyScroll);
         QVERIFY(bodySource->document()->isUndoAvailable());
         bodySource->insertPlainText(QStringLiteral("不保存的修改")); title->setText(QStringLiteral("不保存标题"));
-        tabs->setCurrentIndex(0); summarySource->insertPlainText(QStringLiteral("不保存摘要"));
+        turnPage(dialog, 0); summarySource->insertPlainText(QStringLiteral("不保存摘要"));
         interact(QStringLiteral("未保存的修改"), [&](QDialog &prompt) { button(prompt, QStringLiteral("放弃修改"))->click(); }, [&] { QVERIFY(dialog.confirmLeave()); });
-        QCOMPARE(body->toPlainText(), newBody); QCOMPARE(summary->toPlainText(), newSummary);
+        QCOMPARE(turnPage(dialog, 1)->toPlainText(), newBody);
+        QCOMPARE(turnPage(dialog, 0)->toPlainText(), newSummary);
         QCOMPARE(title->text(), stored.title);
         dialog.resize(560, 400); capture(dialog, QStringLiteral("collaboration-summary-compact"));
         dialog.close(); QVERIFY(!dialog.isVisible());
         CollaborationRecordDialog reopened(database_.get(), database_->workRecords(project).first());
-        QCOMPARE(reopened.findChild<QTabBar *>("recordSectionTabs")->currentIndex(), 0);
+        QCOMPARE(dialogEditor(reopened)->toPlainText(), newSummary);
     }
 
-    void collaborationSummaryEditingPreservesIdentity()
+    void collaborationFirstPagePreservesIdentity()
     {
         int project = 0;
         QVERIFY(database_->addProject(QStringLiteral("新建流程"), QString(), &project));
         AppDatabase::WorkRecord record; record.projectId = project;
-        // Title-only creation/validation and repeated saves belong to the
-        // navigation suite. This case covers editing from the summary tab.
-        record.title = QStringLiteral("摘要编辑");
+        record.title = QStringLiteral("先建标题");
         QVERIFY(database_->saveWorkRecord(&record));
-        MainWindow window;
-        CollaborationRecordDialog dialog(database_.get(), record, &window);
+        CollaborationRecordDialog dialog(database_.get(), record);
         dialog.show(); QTest::qWait(20);
-        auto *tabs = dialog.findChild<QTabBar *>("recordSectionTabs");
-        QCOMPARE(tabs->currentIndex(), 0);
-        const int titleOnlyId = dialog.record().id;
-        tabs->setCurrentIndex(1); dialogEditor(dialog)->setPlainText(sample);
+        QVERIFY(!dialog.findChild<HeadingTextEdit *>());
+        capture(dialog, "collaboration-empty");
+        auto *page = dialogEditor(dialog);
+        page->setPlainText(sample);
         saveDialog(dialog);
-        QCOMPARE(dialog.record().id, titleOnlyId);
-        QVERIFY(dialog.isVisible()); QVERIFY(dialog.record().id > 0);
-        const int id = dialog.record().id;
+        QCOMPARE(dialog.record().id, record.id);
+        QVERIFY(dialog.isVisible());
         QCOMPARE(database_->workRecords(project).size(), 1);
-        tabs->setCurrentIndex(0); QVERIFY(!dialog.findChild<QWidget *>("emptyRecordSummary"));
-        capture(dialog, QStringLiteral("collaboration-empty-summary"));
-        auto *summary = dialog.findChild<HeadingTextEdit *>("recordSummaryEditor");
-        QVERIFY(!summary->isPreviewMode());
-        summary->setPlainText(QStringLiteral("手写摘要：用于建立工作区。"));
-        auto *source = summary->findChild<QTextEdit *>("headingPreview");
+        page->setPlainText(QStringLiteral("手写要点：用于建立工作区。"));
+        auto *source = page->findChild<QTextEdit *>("headingPreview");
         source->setFocus(); QTest::keyClick(source, Qt::Key_S, Qt::ControlModifier);
-        QVERIFY(!summary->isPreviewMode()); QCOMPARE(dialog.findChild<QLabel *>("recordSaveStatus")->text(), QStringLiteral("已保存"));
-        QCOMPARE(dialog.record().id, id); QCOMPARE(database_->workRecords(project).size(), 1);
-        QCOMPARE(database_->workRecords(project).first().summary, summary->toPlainText());
+        QVERIFY(!page->isPreviewMode());
+        QCOMPARE(dialog.record().id, record.id);
+        QCOMPARE(database_->workRecords(project).first().pages.first().content, page->toPlainText());
         dialog.close();
     }
 
@@ -1280,8 +1283,7 @@ private slots:
         record.projectId = project;
         record.folderId = folder;
         record.title = QStringLiteral("矩阵转置保存重开");
-        record.summary = QStringLiteral("待替换摘要");
-        record.content = QStringLiteral("待替换正文");
+        record.pages = {{"A","existing"},{"B","body"}};
         QVERIFY(database_->saveWorkRecord(&record));
 
         const QString top = QStringLiteral(R"(\(A^\top A\))");
@@ -1301,29 +1303,26 @@ A^\top A=
             CollaborationRecordDialog dialog(database_.get(), record);
             dialog.resize(900, 700);
             dialog.show();
-            auto *tabs = dialog.findChild<QTabBar *>(QStringLiteral("recordSectionTabs"));
-            auto *summary = dialog.findChild<HeadingTextEdit *>(QStringLiteral("recordSummaryEditor"));
-            auto *body = dialog.findChild<HeadingTextEdit *>(QStringLiteral("recordBodyEditor"));
-            QVERIFY(tabs && summary && body);
+            auto *summary = dialogEditor(dialog);
             summary->setPlainText(summarySource);
-            tabs->setCurrentIndex(1);
+            auto *body = turnPage(dialog, 1);
             body->setPlainText(bodySource);
             saveDialog(dialog);
             QVERIFY(dialog.hasSaved());
-            QCOMPARE(dialog.findChild<QLabel *>(QStringLiteral("recordSaveStatus"))->text(),
-                     QStringLiteral("已保存"));
+            QCOMPARE(dialog.findChild<QToolButton *>(QStringLiteral("recordSaveStatus"))->text(),
+                     QStringLiteral("✓"));
             saved = dialog.record();
             QCOMPARE(saved.id, record.id);
             QCOMPARE(saved.projectId, record.projectId);
             QCOMPARE(saved.folderId, record.folderId);
             QCOMPARE(saved.title, record.title);
             QCOMPARE(saved.createdAt, record.createdAt);
-            QCOMPARE(saved.summary, summarySource);
-            QCOMPARE(saved.content, bodySource);
+            QCOMPARE(saved.pages.first().content, summarySource);
+            QCOMPARE(saved.pages.last().content, bodySource);
             const auto records = database_->workRecords(project);
             QCOMPARE(records.size(), 1);
-            QCOMPARE(records.first().summary, summarySource);
-            QCOMPARE(records.first().content, bodySource);
+            QCOMPARE(records.first().pages.first().content, summarySource);
+            QCOMPARE(records.first().pages.last().content, bodySource);
         }
 
         database_.reset();
@@ -1339,18 +1338,14 @@ A^\top A=
         QCOMPARE(restored.title, saved.title);
         QCOMPARE(restored.createdAt, saved.createdAt);
         QCOMPARE(restored.updatedAt, saved.updatedAt);
-        QCOMPARE(restored.summary, summarySource);
-        QCOMPARE(restored.content, bodySource);
+        QCOMPARE(restored.pages.first().content, summarySource);
+        QCOMPARE(restored.pages.last().content, bodySource);
 
         {
             CollaborationRecordDialog reopened(database_.get(), restored);
             reopened.resize(900, 700);
             reopened.show();
-            auto *tabs = reopened.findChild<QTabBar *>(QStringLiteral("recordSectionTabs"));
-            auto *summary = reopened.findChild<HeadingTextEdit *>(QStringLiteral("recordSummaryEditor"));
-            auto *body = reopened.findChild<HeadingTextEdit *>(QStringLiteral("recordBodyEditor"));
-            QVERIFY(tabs && summary && body);
-            tabs->setCurrentIndex(0);
+            auto *summary = dialogEditor(reopened);
             summary->setPreviewMode(true);
             auto *summaryView = summary->findChild<MarkdownEdit *>(QStringLiteral("headingPreview"));
             QVERIFY(summaryView);
@@ -1362,7 +1357,7 @@ A^\top A=
             summaryView->copy();
             QCOMPARE(QApplication::clipboard()->text(), summarySource);
 
-            tabs->setCurrentIndex(1);
+            auto *body = turnPage(reopened, 1);
             body->setPreviewMode(true);
             auto *bodyView = body->findChild<MarkdownEdit *>(QStringLiteral("headingPreview"));
             QVERIFY(bodyView);
@@ -1385,26 +1380,25 @@ A^\top A=
         QVERIFY(database_->setSetting("text_zoom.work_record_summary", "22"));
         AppDatabase::WorkRecord record; record.projectId = project;
         record.title = QStringLiteral("内存挑战");
-        record.summary = QStringLiteral("摘要可以直接编辑。\n\n记录关键要点、适用场景和重要约束。");
-        record.content = QStringLiteral("正文可以直接编辑，Ctrl+S 保存。\n\n标题和切换按钮位于同一行。\n\n支持 Markdown、公式和表格。");
+        record.pages = {{"A",{}},{"B",{}}};
+        record.pages.first().content = QStringLiteral("摘要可以直接编辑。\n\n记录关键要点、适用场景和重要约束。");
+        record.pages.last().content = QStringLiteral("正文可以直接编辑，Ctrl+S 保存。\n\n标题和切换按钮位于同一行。\n\n支持 Markdown、公式和表格。");
         QVERIFY(database_->saveWorkRecord(&record));
         MainWindow window;
         CollaborationRecordDialog dialog(database_.get(), record, &window); dialog.show(); QTest::qWait(20);
-        auto *summary = dialog.findChild<HeadingTextEdit *>("recordSummaryEditor");
-        auto *body = dialog.findChild<HeadingTextEdit *>("recordBodyEditor");
-        QCOMPARE(summary->findChild<QTextEdit *>("headingPreview")->font().pointSizeF(), 24.0);
+        auto *first = dialogEditor(dialog);
+        QCOMPARE(first->findChild<QTextEdit *>("headingPreview")->font().pointSizeF(), 20.0);
+        capture(dialog, "record-first");
+        auto *body = turnPage(dialog, 1);
         QCOMPARE(body->findChild<QPlainTextEdit *>("headingSource")->font().pointSizeF(), 20.0);
-        capture(dialog, "summary-desktop");
-        dialog.findChild<QTabBar *>("recordSectionTabs")->setCurrentIndex(1);
         QCoreApplication::processEvents(); capture(dialog, "body-desktop");
         dialog.resize(560,400); capture(dialog, "body-compact");
-        dialog.findChild<QTabBar *>("recordSectionTabs")->setCurrentIndex(0);
-        capture(dialog, "summary-compact");
-        summary->setTextPointSize(25); body->setTextPointSize(21);
+        turnPage(dialog, 0);
+        first->setTextPointSize(25); body->setTextPointSize(21);
+        QCOMPARE(first->findChild<QPlainTextEdit *>("headingSource")->font().pointSizeF(), 25.0);
         dialog.close();
         CollaborationRecordDialog reopened(database_.get(), record);
-        QCOMPARE(reopened.findChild<HeadingTextEdit *>("recordSummaryEditor")->findChild<QPlainTextEdit *>("headingSource")->font().pointSizeF(), 25.0);
-        QCOMPARE(reopened.findChild<HeadingTextEdit *>("recordBodyEditor")->findChild<QPlainTextEdit *>("headingSource")->font().pointSizeF(), 21.0);
+        QCOMPARE(dialogEditor(reopened)->findChild<QPlainTextEdit *>("headingSource")->font().pointSizeF(), 21.0);
         QCOMPARE(database_->setting("text_zoom.work_record"), QStringLiteral("22"));
         QCOMPARE(database_->setting("text_zoom.work_record_summary"), QStringLiteral("22"));
     }
@@ -1414,11 +1408,11 @@ A^\top A=
         int project = 0;
         QVERIFY(database_->addProject(QStringLiteral("关闭与保存"), QString(), &project));
         AppDatabase::WorkRecord record; record.projectId = project;
-        record.title = QStringLiteral("原始标题"); record.summary = QStringLiteral("原始摘要"); record.content = sample;
+        record.title = QStringLiteral("原始标题"); record.pages = {{"first",QStringLiteral("原始摘要")},{"second",sample}};
         QVERIFY(database_->saveWorkRecord(&record));
         CollaborationRecordDialog dialog(database_.get(), record);
         dialog.show(); QTest::qWait(20);
-        auto *summary = dialog.findChild<HeadingTextEdit *>("recordSummaryEditor");
+        auto *summary = dialogEditor(dialog);
         summary->setPlainText(QStringLiteral("待保存摘要"));
         interact(QStringLiteral("未保存的修改"), [&](QDialog &prompt) { button(prompt, QStringLiteral("继续编辑"))->click(); }, [&] { dialog.close(); });
         QVERIFY(dialog.isVisible()); QCOMPARE(summary->toPlainText(), QStringLiteral("待保存摘要"));
@@ -1429,9 +1423,9 @@ A^\top A=
             QSqlQuery query(sql);
             QVERIFY(query.exec(QStringLiteral("CREATE TRIGGER reject_record_save BEFORE UPDATE ON project_work_records BEGIN SELECT RAISE(ABORT,'injected failure'); END")));
             saveDialog(dialog);
-            QVERIFY(dialog.findChild<QLabel *>("recordSaveStatus")->text().contains(QStringLiteral("保存失败")));
-            QVERIFY(dialog.findChild<QLabel *>("recordSaveStatus")->toolTip().contains(QStringLiteral("injected failure")));
-            QCOMPARE(database_->workRecords(project).first().summary, record.summary);
+            QVERIFY(dialog.findChild<QToolButton *>("recordSaveStatus")->toolTip().contains(QStringLiteral("保存失败")));
+            QVERIFY(dialog.findChild<QToolButton *>("recordSaveStatus")->toolTip().contains(QStringLiteral("injected failure")));
+            QCOMPARE(database_->workRecords(project).first().pages.first().content, record.pages.first().content);
             QCOMPARE(database_->workRecords(project).first().updatedAt, record.updatedAt);
             interact(QStringLiteral("未保存的修改"), [&](QDialog &prompt) { button(prompt, QStringLiteral("保存"))->click(); }, [&] { dialog.close(); });
             QVERIFY(dialog.isVisible());
@@ -1439,12 +1433,12 @@ A^\top A=
         }
         QSqlDatabase::removeDatabase(connection);
         interact(QStringLiteral("未保存的修改"), [&](QDialog &prompt) { button(prompt, QStringLiteral("放弃修改"))->click(); }, [&] { dialog.close(); });
-        QVERIFY(!dialog.isVisible()); QCOMPARE(database_->workRecords(project).first().summary, record.summary);
+        QVERIFY(!dialog.isVisible()); QCOMPARE(database_->workRecords(project).first().pages.first().content, record.pages.first().content);
         CollaborationRecordDialog saveOnClose(database_.get(), record);
         saveOnClose.show();
-        saveOnClose.findChild<HeadingTextEdit *>("recordSummaryEditor")->setPlainText(QStringLiteral("关闭时保存"));
+        dialogEditor(saveOnClose)->setPlainText(QStringLiteral("关闭时保存"));
         interact(QStringLiteral("未保存的修改"), [&](QDialog &prompt) { button(prompt, QStringLiteral("保存"))->click(); }, [&] { QTest::keyClick(&saveOnClose, Qt::Key_Escape); });
-        QVERIFY(!saveOnClose.isVisible()); QCOMPARE(database_->workRecords(project).first().summary, QStringLiteral("关闭时保存"));
+        QVERIFY(!saveOnClose.isVisible()); QCOMPARE(database_->workRecords(project).first().pages.first().content, QStringLiteral("关闭时保存"));
     }
 
     void collaborationSummarySearchIncludesFolderAndRootRecords()
@@ -1453,15 +1447,17 @@ A^\top A=
         QVERIFY(database_->addProject(QStringLiteral("摘要搜索"), QString(), &project));
         QVERIFY(database_->addRecordFolder(project, QStringLiteral("初始化"), &folder));
         AppDatabase::WorkRecord nested; nested.projectId = project; nested.folderId = folder;
-        nested.title = QStringLiteral("常规任务"); nested.content = sample; nested.summary = QStringLiteral("唯一关键词：执行约束");
+        nested.title = QStringLiteral("常规任务"); nested.pages = {{"body", sample}, {QStringLiteral("方案"),QStringLiteral("唯一关键词：执行约束")}};
         QVERIFY(database_->saveWorkRecord(&nested));
         auto root = nested; root.id = 0; root.folderId = 0; root.title = QStringLiteral("独立记录");
         QVERIFY(database_->saveWorkRecord(&root));
-        auto unrelated = root; unrelated.id = 0; unrelated.title = QStringLiteral("无关记录"); unrelated.summary = QStringLiteral("其他内容");
+        auto unrelated = root; unrelated.id = 0; unrelated.title = QStringLiteral("无关记录"); unrelated.pages.last() = {"other", QStringLiteral("其他内容")};
         QVERIFY(database_->saveWorkRecord(&unrelated));
         ProjectsPage page(database_.get()); page.show();
         auto *tree = page.findChild<QTreeWidget *>("workRecordList");
         auto *search = page.findChild<QLineEdit *>("recordSearch");
+        search->setText(QStringLiteral("方案"));
+        QVERIFY(tree->topLevelItem(0)->isExpanded());
         search->setText(QStringLiteral("执行约束"));
         int visible = 0;
         for (int i = 0; i < tree->topLevelItemCount(); ++i) {
@@ -2193,7 +2189,7 @@ A^\top A=
         QVERIFY(database_->deleteRecordFolder(folder));
         const auto retained=database_->workRecords(first).first();
         QCOMPARE(retained.folderId,0);
-        QCOMPARE(retained.content,original.content);
+        QCOMPARE(retained.pages,original.pages);
         QCOMPARE(retained.createdAt,original.createdAt);
         QCOMPARE(retained.updatedAt,original.updatedAt);
         QVERIFY(database_->setProjectCompleted(first,false));
@@ -2414,7 +2410,7 @@ A^\top A=
         QVERIFY(!folderById(beta)->isExpanded());
         QVERIFY(database_->recordFolders(other).first().starred);
         const auto retained=database_->workRecords(project).first();
-        QCOMPARE(retained.content,original.content);
+        QCOMPARE(retained.pages,original.pages);
         QCOMPARE(retained.folderId,original.folderId);
         QCOMPARE(retained.createdAt,original.createdAt);
         QCOMPARE(retained.updatedAt,original.updatedAt);
@@ -2868,10 +2864,10 @@ A^\top A=
         interact(QStringLiteral("添加记录"), [&](QDialog &dialog) {
             require(!dialogEditor(dialog)->isPreviewMode(),QStringLiteral("New record must start in edit"));
             auto *title = dialog.findChild<StyledTitleEdit *>(QStringLiteral("workRecordTitle"));
-            auto *summary = dialog.findChild<HeadingTextEdit *>(QStringLiteral("recordSummaryEditor"));
+            auto *summary = dialogEditor(dialog);
             require(title && title->accessibleName() == QStringLiteral("标题"), QStringLiteral("Record title needs an accessible name"));
-            require(summary && title->mapTo(&dialog, QPoint()).x() == summary->mapTo(&dialog, QPoint()).x(),
-                    QStringLiteral("Record title must align with the editor's left edge"));
+            require(summary && title->mapTo(&dialog, QPoint()).y() < summary->mapTo(&dialog, QPoint()).y(),
+                    QStringLiteral("Record title must be above the page"));
             dialogEditor(dialog)->setPlainText(sample);
             saveDialog(dialog); require(!static_cast<CollaborationRecordDialog &>(dialog).hasSaved(),QStringLiteral("Missing title allowed"));
             title->setText(QStringLiteral("第一阶段总结"));
@@ -2881,7 +2877,7 @@ A^\top A=
         auto records=database_->workRecords(id);
         QCOMPARE(records.size(),1);
         QCOMPARE(records.first().title,QStringLiteral("第一阶段总结"));
-        QCOMPARE(records.first().content,sample);
+        QCOMPARE(records.first().pages.first().content,sample);
         auto *list=page->findChild<QTreeWidget *>(QStringLiteral("workRecordList"));
         QCOMPARE(list->topLevelItem(0)->text(0),QStringLiteral("第一阶段总结"));
         list->setCurrentItem(list->topLevelItem(0));
@@ -2901,14 +2897,14 @@ A^\top A=
             QTest::mouseClick(list->viewport(),Qt::LeftButton,Qt::NoModifier,point);
             QTest::mouseDClick(list->viewport(),Qt::LeftButton,Qt::NoModifier,point);
         });
-        QCOMPARE(database_->workRecords(id).first().content,sample);
+        QCOMPARE(database_->workRecords(id).first().pages.first().content,sample);
         interact(QStringLiteral("编辑记录"), [&](QDialog &dialog) {
             enterEdit(dialogEditor(dialog));
             dialogEditor(dialog)->setPlainText(raw);
             dialog.findChild<StyledTitleEdit *>(QStringLiteral("workRecordTitle"))->setText(QStringLiteral("已更新简介"));
             saveDialog(dialog);
         }, [&]{list->itemDoubleClicked(list->topLevelItem(0),0);});
-        QCOMPARE(database_->workRecords(id).first().content,raw);
+        QCOMPARE(database_->workRecords(id).first().pages.first().content,raw);
         QCOMPARE(list->topLevelItem(0)->text(0),QStringLiteral("已更新简介"));
         auto *search=page->findChild<QLineEdit *>(QStringLiteral("recordSearch"));
         search->setText(QStringLiteral("不存在"));
@@ -2950,7 +2946,7 @@ A^\top A=
         auto *list=window.findChild<QTreeWidget *>(QStringLiteral("workRecordList"));
         QVERIFY(list && list->topLevelItemCount()==1);
         QCOMPARE(list->topLevelItem(0)->text(0),QStringLiteral("旧记录简介"));
-        QCOMPARE(database_->workRecords(id).first().content,raw);
+        QCOMPARE(database_->workRecords(id).first().pages.first().content,raw);
         QVERIFY(database_->workRecords(id).first().title.isEmpty());
     }
 
@@ -2980,11 +2976,11 @@ A^\top A=
         QVERIFY2(migrated.open(&error),qPrintable(error));
         const auto after=migrated.workRecords(first).first();
         QCOMPARE(after.id,before.id);
-        QCOMPARE(after.content,before.content);
+        QCOMPARE(after.pages,before.pages);
         QCOMPARE(after.createdAt,before.createdAt);
         QCOMPARE(after.updatedAt,before.updatedAt);
         QVERIFY(after.title.isEmpty());
-        QVERIFY(migrated.updateWorkRecord(after.id,QStringLiteral("新标题"),after.content,&error));
+        QVERIFY(migrated.updateWorkRecord(after.id,QStringLiteral("新标题"),after.pages.first().content,&error));
         QVERIFY(migrated.updateWorkRecord(after.id,QStringLiteral("兼容旧正文接口"),&error));
         QCOMPARE(migrated.workRecords(first).first().title,QStringLiteral("新标题"));
         QVERIFY(migrated.addProject(QStringLiteral("第二项目"),QStringLiteral(""),&second,&error));
@@ -3053,7 +3049,7 @@ A^\top A=
             // 1. Draft with pasted image that gets discarded must leave zero files in data/record-images/.
             interact(QStringLiteral("添加记录"), [&](QDialog &dialog) {
                 auto *title = dialog.findChild<StyledTitleEdit *>(QStringLiteral("workRecordTitle"));
-                auto *summary = dialog.findChild<HeadingTextEdit *>(QStringLiteral("recordSummaryEditor"));
+                auto *summary = dialogEditor(dialog);
                 auto *summaryLive = summary ? summary->findChild<MarkdownEdit *>() : nullptr;
                 require(title && summary && summaryLive, QStringLiteral("Missing record editors"));
                 title->setText(QStringLiteral("将被放弃的图文草稿"));
@@ -3072,17 +3068,13 @@ A^\top A=
             // 2. Create and save record with colored title, image in summary, image + colored heading in body.
             interact(QStringLiteral("添加记录"), [&](QDialog &dialog) {
                 auto *title = dialog.findChild<StyledTitleEdit *>(QStringLiteral("workRecordTitle"));
-                auto *tabs = dialog.findChild<QTabBar *>(QStringLiteral("recordSectionTabs"));
-                auto *summary = dialog.findChild<HeadingTextEdit *>(QStringLiteral("recordSummaryEditor"));
-                auto *body = dialog.findChild<HeadingTextEdit *>(QStringLiteral("recordBodyEditor"));
-                auto *insertImgBtn = dialog.findChild<QPushButton *>(QStringLiteral("insertRecordImageButton"));
-                require(title && tabs && summary && body && insertImgBtn && insertImgBtn->isVisible(),
-                        QStringLiteral("Missing record dialog widgets"));
+                auto *summary = dialogEditor(dialog);
+                require(title && summary && !dialog.findChild<QPushButton *>("insertRecordImageButton"),
+                        QStringLiteral("Unexpected record header"));
 
                 title->setText(QStringLiteral("发布计划：{color:red}紧急{/color}与{color:rainbow}彩虹重点{/color}"));
 
-                // Paste image in Summary (tab 0)
-                tabs->setCurrentIndex(0);
+                // Paste the first image on page one.
                 QCoreApplication::processEvents();
                 auto *summaryLive = summary->findChild<MarkdownEdit *>();
                 summaryLive->setFocus();
@@ -3094,8 +3086,16 @@ A^\top A=
                 summaryImgId = *sIds.begin();
                 summary->setPlainText(QStringLiteral("![摘要图](record-image:%1){width=220 align=left}\n摘要正文位于插图下方，同时支持{color:yellow}黄色标注{/color}和重点说明。").arg(summaryImgId));
 
-                // Paste image in Body (tab 1)
-                tabs->setCurrentIndex(1);
+                // Create another page and paste a separate image there.
+                QTimer::singleShot(0, [] {
+                    auto *prompt = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                    if (!prompt) return;
+                    prompt->findChild<QLineEdit *>("recordPageNameInput")->setText(QStringLiteral("正文"));
+                    prompt->accept();
+                });
+                dialog.findChild<QToolButton *>("recordNextPage")->click();
+                auto *body = dialogEditor(dialog);
+                require(body != summary, QStringLiteral("Missing second page"));
                 QCoreApplication::processEvents();
                 auto *bodyLive = body->findChild<MarkdownEdit *>();
                 bodyLive->setFocus();

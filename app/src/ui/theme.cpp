@@ -117,6 +117,8 @@ struct ResolvedTheme {
     SkinBackground background;
     QString appIconPath;
     QString splashImagePath;
+    QString splashAnimationPath;
+    QString splashVideoPath;
     bool splashFade = false;
     bool dark = false;
     std::array<QColor, size_t(Role::Count)> colors;
@@ -125,6 +127,7 @@ struct ResolvedTheme {
     {
         return id == other.id && sidebarImagePath == other.sidebarImagePath && background == other.background
             && appIconPath == other.appIconPath && splashImagePath == other.splashImagePath
+            && splashAnimationPath == other.splashAnimationPath && splashVideoPath == other.splashVideoPath
             && splashFade == other.splashFade && dark == other.dark && colors == other.colors;
     }
 };
@@ -176,6 +179,8 @@ ResolvedTheme resolveTheme(const QString &id)
         result.background = entry->background;
         result.appIconPath = entry->appIconPath;
         result.splashImagePath = entry->splashImagePath;
+        result.splashAnimationPath = entry->splashAnimationPath;
+        result.splashVideoPath = entry->splashVideoPath;
         result.splashFade = entry->splashFade;
     }
 
@@ -264,6 +269,8 @@ void applyLaunchArtwork(QApplication &app)
     artwork.backdrop = active.splashImagePath.isEmpty() ? QImage() : QImage(active.splashImagePath, "PNG");
     artwork.background = currentColor(Role::SplashBackground);
     artwork.text = readableInk(artwork.background, currentColor(Role::SplashText), currentColor(Role::Text));
+    artwork.animationPath = active.splashAnimationPath;
+    artwork.videoPath = active.splashVideoPath;
     artwork.fadeOnly = active.splashFade;
     QIcon icon;
     for (const int size : {16, 24, 32, 48, 64, 128, 256}) {
@@ -541,6 +548,7 @@ static void applyStylesheet(QApplication &app)
     replace("chevronDownIcon", styleIconSource(QStringLiteral("chevron-down"), Role::Icon));
     replace("chevronUpIcon", styleIconSource(QStringLiteral("chevron-up"), Role::Icon));
     replace("chevronRightIcon", styleIconSource(QStringLiteral("chevron-right"), Role::Icon));
+    replace("recentActionText", readableInk(IndexSurface, Accent, Text).name());
     replace("checkIcon", styleIconSource(QStringLiteral("check"), Role::CheckInk));
     replace("radioIcon", styleIconSource(QStringLiteral("radio"), Role::CheckInk));
     replace("checkDisabledIcon", styleIconSource(QStringLiteral("check"), Role::Disabled));
@@ -562,9 +570,9 @@ static void applyStylesheet(QApplication &app)
         {"toolItemPadding", compact ? "3px 5px" : "8px 5px"},
         {"itemPadding", compact ? "3px 8px" : "7px 10px"},
         {"recordMinHeight", compact ? "30px" : "42px"},
-        {"recentTitleSize", compact ? "24px" : "26px"},
-        {"recentItemSize", compact ? "19px" : "21px"},
-        {"recentStateSize", compact ? "18px" : "20px"},
+        {"recentTitleSize", compact ? "18px" : "20px"},
+        {"recentItemSize", compact ? "16px" : "17px"},
+        {"recentStateSize", compact ? "14px" : "15px"},
         {"recentRowHeight", compact ? "40px" : "46px"},
         {"appearancePreviewHeight", compact ? "140px" : "164px"},
         {"clipboardListSize", compact ? "10pt" : "11pt"},
@@ -625,6 +633,10 @@ static QIcon loadIcon(const QString &name, bool accentWhenChecked)
     if (name == QStringLiteral("project-active")) role = Role::Accent;
     else if (name == QStringLiteral("theme-library")) role = Role::PrimaryText;
     else if (name == QStringLiteral("project-complete")) role = Role::Success;
+    else if (name == QStringLiteral("saved")) {
+        path = uiIconSource(QStringLiteral("check"));
+        role = Role::Success;
+    }
     else if (name == QStringLiteral("star") || name == QStringLiteral("update-available")) {
         role = Role::Warning;
         path = QStringLiteral(":/icons/%1.svg").arg(name);
@@ -634,6 +646,11 @@ static QIcon loadIcon(const QString &name, bool accentWhenChecked)
 
 QIcon icon(const QString &name) { return loadIcon(name, false); }
 QIcon navigationIcon(const QString &name) { return loadIcon(name, true); }
+QIcon accentIcon(const QString &name)
+{
+    initializeUiResources();
+    return QIcon(new PaletteIconEngine(uiIconSource(name), Role::Accent, false));
+}
 
 const SkinCatalogEntry &defaultPalette()
 {

@@ -197,9 +197,11 @@ MainWindow::MainWindow(QWidget *parent, std::unique_ptr<AutoStart> autoStart, QN
         windowHandle()->setFlag(Qt::WindowTitleHint, false);
         const int captionHeight = qMax(32, windowHandle()->safeAreaMargins().top());
         auto *header = findChild<QFrame *>(QStringLiteral("windowHeader"));
-        header->setFixedHeight(captionHeight);
+        header->setMinimumHeight(captionHeight);
         // Qt's Windows caption buttons are each 1.5 times the caption height.
-        header->layout()->setContentsMargins(18, 0, captionHeight * 9 / 2 + 12, 0);
+        auto margins = header->layout()->contentsMargins();
+        margins.setRight(captionHeight * 9 / 2 + 12);
+        header->layout()->setContentsMargins(margins);
     }
 #endif
     buildTray();
@@ -236,9 +238,9 @@ void MainWindow::buildUi()
 
     auto *header = new QFrame(root);
     header->setObjectName(QStringLiteral("windowHeader"));
-    header->setFixedHeight(32);
+    header->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     auto *headerLayout = new QHBoxLayout(header);
-    headerLayout->setContentsMargins(18, 0, 24, 0);
+    headerLayout->setContentsMargins(18, 4, 24, 4);
     headerLayout->setSpacing(12);
     sidebarToggleButton_ = new QPushButton(header);
     sidebarToggleButton_->setObjectName(QStringLiteral("sidebarToggle"));

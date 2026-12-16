@@ -39,6 +39,8 @@ struct SkinTheme {
     QString splashImagePath{};
     bool splashFade = false;
     QString version{};
+    QString splashAnimationPath{};
+    QString splashVideoPath{};
 };
 
 struct SkinCatalogEntry {

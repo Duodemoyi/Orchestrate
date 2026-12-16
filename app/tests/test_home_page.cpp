@@ -213,7 +213,7 @@ private slots:
         QCOMPARE(projects.size(), 1);
         const auto records = database_->workRecords(projects.first().id);
         QCOMPARE(records.size(), 1);
-        const auto content = records.first().content;
+        const auto content = records.first().pages.first().content;
         QVERIFY(content.contains("{color:rainbow}") && content.contains("\\sqrt"));
         const auto ids = RecordImageStore::extractIds(content);
         QCOMPARE(ids.size(), 1);
@@ -714,9 +714,11 @@ private slots:
         auto *editor = home->noteEditor();
         auto *text = editor->findChild<QPlainTextEdit *>(QStringLiteral("personalNoteText"));
         QVERIFY(text);
+        const QString readHint = text->placeholderText();
+        QVERIFY(readHint.contains(QStringLiteral("双击")));
         editor->beginEdit();
         const QString hint = text->placeholderText();
-        QVERIFY(!hint.isEmpty());
+        QVERIFY(!hint.isEmpty() && !hint.contains(QStringLiteral("双击")));
         sendInputMethod(text, QStringLiteral("ni"), {});
         TestSupport::capture(*editor, "home-preedit");
         QVERIFY(editor->inputMethodActive() && text->placeholderText().isEmpty());
@@ -732,7 +734,7 @@ private slots:
         sendInputMethod(text, QStringLiteral("hao"), {});
         editor->cancelEdit();
         QVERIFY(!editor->inputMethodActive() && text->isReadOnly());
-        QCOMPARE(text->placeholderText(), hint);
+        QCOMPARE(text->placeholderText(), readHint);
     }
 
     void inputMethodAndRealOutsidePress()
@@ -906,15 +908,18 @@ private slots:
         const auto titles = home->findChildren<QLabel *>(QStringLiteral("cardTitle"));
         QCOMPARE(titles.size(), 2);
         const bool compact = layout == QStringLiteral("compact");
-        for (auto *title : titles) QCOMPARE(title->font().pixelSize(), compact ? 24 : 26);
+        for (auto *title : titles) {
+            QCOMPARE(title->font().pixelSize(), compact ? 18 : 20);
+            QVERIFY(title->contentsRect().width() >= title->fontMetrics().horizontalAdvance(title->text()));
+        }
         for (auto *list : home->findChildren<QListWidget *>()) {
-            QCOMPARE(list->font().pixelSize(), compact ? 19 : 21);
+            QCOMPARE(list->font().pixelSize(), compact ? 16 : 17);
             if (list->count()) QVERIFY(list->sizeHintForRow(0) >= (compact ? 40 : 46));
         }
         auto *state = home->findChild<QLabel *>(QStringLiteral("recentToolsState"));
         auto *action = home->findChild<QPushButton *>(QStringLiteral("openToolsModule"));
-        QVERIFY(state && action);
-        QCOMPARE(state->font().pixelSize(), compact ? 18 : 20);
+        QVERIFY(state && action && !action->icon().isNull());
+        QCOMPARE(state->font().pixelSize(), compact ? 14 : 15);
         QCOMPARE(action->font().pixelSize(), state->font().pixelSize());
 
         const QString longTitle = QStringLiteral("中文项目与工具的长名称在窄窗口中仍可通过悬停查看完整内容").repeated(2);
@@ -951,10 +956,10 @@ private slots:
         QVERIFY(windowText);
         window.resize(980, 640);
         QCoreApplication::processEvents();
-        QCOMPARE(windowText->font().pixelSize(), 22);
+        QCOMPARE(windowText->font().pixelSize(), 19);
         window.resize(1180, 760);
         QCoreApplication::processEvents();
-        QCOMPARE(windowText->font().pixelSize(), 26);
+        QCOMPARE(windowText->font().pixelSize(), 22);
         const auto navigation = window.findChildren<QPushButton *>(QStringLiteral("navButton"));
         QVERIFY(navigation.size() == 5);
         QElapsedTimer timer;

@@ -1,4 +1,6 @@
 #include "skinlibrary.h"
+#include "gifframes.h"
+#include "splashmedia.h"
 
 #include <QBuffer>
 #include <QCoreApplication>
@@ -13,6 +15,7 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QPromise>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QScopedValueRollback>
@@ -28,7 +31,7 @@
 namespace {
 constexpr qint64 CatalogLimit = 256 * 1024;
 constexpr qint64 ManifestLimit = 32 * 1024;
-constexpr qint64 ImageLimit = 4 * 1024 * 1024;
+constexpr qint64 ImageLimit = SplashMedia::GifLimit;
 constexpr quint32 ImageAxisLimit = 4096;
 constexpr quint64 ImagePixelLimit = 4 * 1024 * 1024;
 constexpr int CatalogEntryLimit = 128;
@@ -40,6 +43,13 @@ const auto PosterFile = QStringLiteral("background.png");
 const auto AnimationFile = QStringLiteral("background.gif");
 const auto AppIconFile = QStringLiteral("app-icon.png");
 const auto SplashFile = QStringLiteral("splash.png");
+const auto SplashAnimation = QStringLiteral("splash.gif");
+const auto SplashVideo = QStringLiteral("splash.mp4");
+
+qint64 assetLimit(const QString &name)
+{
+    return name == SplashVideo ? SplashMedia::VideoLimit : ImageLimit;
+}
 
 bool validId(const QString &id)
 {
@@ -147,6 +157,14 @@ std::optional<SkinTheme> parseManifest(const QByteArray &bytes, const QString &e
             if (splash.value("image").toString() != SplashFile) return std::nullopt;
             theme.splashImagePath = SplashFile;
         }
+        if (splash.contains("animation")) {
+            if (splash.value("animation").toString() != SplashAnimation) return std::nullopt;
+            theme.splashAnimationPath = SplashAnimation;
+        }
+        if (splash.contains("video")) {
+            if (splash.value("video").toString() != SplashVideo) return std::nullopt;
+            theme.splashVideoPath = SplashVideo;
+        }
         if (splash.contains("effect")) {
             const auto effect = splash.value("effect").toString();
             if (effect != "rise" && effect != "fade") return std::nullopt;
@@ -219,33 +237,18 @@ bool validPng(QIODevice &file, bool decode, bool appIcon)
     return !reader.read().isNull();
 }
 
-bool validGif(QIODevice &file, bool decode)
+bool validAsset(const QString &name, QIODevice &file, bool decode, const SplashMedia::FrameSink &sink = {})
 {
-    const auto header = file.peek(13);
-    if (header.size() != 13 || (!header.startsWith("GIF89a") && !header.startsWith("GIF87a"))) return false;
-    const auto width = qFromLittleEndian<quint16>(header.constData() + 6);
-    const auto height = qFromLittleEndian<quint16>(header.constData() + 8);
-    const auto pixels = quint64(width) * height;
-    if (!pixels || width > ImageAxisLimit || height > ImageAxisLimit || pixels > ImagePixelLimit
-        || !file.seek(file.size() - 1) || file.read(1) != ";") return false;
-    if (!decode) return true;
-    if (!file.seek(0)) return false;
-    QImageReader reader(&file, "gif");
-    reader.setAutoDetectImageFormat(false);
-    const int count = reader.imageCount();
-    if (count < 1 || count > 512 || pixels * count > 64 * 1024 * 1024) return false;
-    for (int i = 0; i < count; ++i) {
-        if (reader.read().size() != QSize(width, height)) return false;
+    if (name == AnimationFile) return GifFrames::read(file, decode, 0, sink);
+    if (name == SplashAnimation) return GifFrames::read(file, decode, SplashMedia::DurationLimitMs, sink);
+    if (name == SplashVideo) {
+        if (file.size() < 16 || file.peek(8).mid(4) != "ftyp") return false;
+        return !decode || SplashMedia::decodeVideo(file.readAll(), sink);
     }
-    return true;
+    return validPng(file, decode, name == AppIconFile);
 }
 
-bool validAsset(const QString &name, QIODevice &file, bool decode)
-{
-    return name == AnimationFile ? validGif(file, decode) : validPng(file, decode, name == AppIconFile);
-}
-
-std::optional<SkinTheme> readInstalled(const QFileInfo &directory)
+std::optional<SkinTheme> localManifest(const QFileInfo &directory)
 {
     if (!validId(directory.fileName()) || !localDirectory(directory)) return std::nullopt;
     const QDir path(directory.absoluteFilePath());
@@ -253,8 +256,14 @@ std::optional<SkinTheme> readInstalled(const QFileInfo &directory)
     if (!openPackageFile(manifest, ManifestLimit)) return std::nullopt;
     const auto bytes = manifest.read(ManifestLimit + 1);
     if (bytes.size() > ManifestLimit || manifest.error() != QFile::NoError) return std::nullopt;
-    auto theme = parseManifest(bytes, directory.fileName());
+    return parseManifest(bytes, directory.fileName());
+}
+
+std::optional<SkinTheme> readInstalled(const QFileInfo &directory)
+{
+    auto theme = localManifest(directory);
     if (!theme) return std::nullopt;
+    const QDir path(directory.absoluteFilePath());
     for (auto *asset : {&theme->sidebarImagePath, &theme->background.poster, &theme->background.animation,
                         &theme->appIconPath, &theme->splashImagePath}) {
         if (asset->isEmpty()) continue;
@@ -262,19 +271,33 @@ std::optional<SkinTheme> readInstalled(const QFileInfo &directory)
         if (!openPackageFile(file, ImageLimit) || !validAsset(*asset, file, false)) return std::nullopt;
         *asset = file.fileName();
     }
+    // Unlike required artwork, a lost optional clip must not invalidate the theme.
+    // The player rechecks and decodes local bytes off the GUI thread on demand.
+    for (auto *asset : {&theme->splashAnimationPath, &theme->splashVideoPath}) {
+        if (asset->isEmpty()) continue;
+        QFile file(path.filePath(*asset));
+        if (openPackageFile(file, assetLimit(*asset)) && validAsset(*asset, file, false))
+            *asset = file.fileName();
+        else
+            asset->clear();
+    }
     return theme;
 }
 
 bool hasOnlyPackageFiles(const QFileInfo &directory)
 {
     if (!localDirectory(directory)) return false;
+    // Only claim these new filenames when the existing manifest owns them.
+    // Users may have saved a private clip next to a pre-media theme.
+    const auto manifest = localManifest(directory);
     const auto entries = QDir(directory.absoluteFilePath()).entryInfoList(
         QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
     for (const auto &entry : entries) {
-        if (!entry.isFile() || hasLink(entry)
-            || (entry.fileName() != ManifestFile && entry.fileName() != SidebarFile
-                && entry.fileName() != PosterFile && entry.fileName() != AnimationFile
-                && entry.fileName() != AppIconFile && entry.fileName() != SplashFile)) return false;
+        if (!entry.isFile() || hasLink(entry)) return false;
+        const auto name = entry.fileName();
+        if (name == ManifestFile || name == SidebarFile || name == PosterFile || name == AnimationFile
+            || name == AppIconFile || name == SplashFile) continue;
+        if (!manifest || (name != manifest->splashAnimationPath && name != manifest->splashVideoPath)) return false;
     }
     return true;
 }
@@ -325,6 +348,7 @@ SkinLibrary::~SkinLibrary()
     ++validationGeneration_;
     closeReply(true);
     for (auto &future : pendingValidations_) {
+        future.cancel();
         if (future.isRunning()) future.waitForFinished();
     }
 }
@@ -537,7 +561,8 @@ void SkinLibrary::completeRequest(const QByteArray &bytes, QString error)
         }
         manifest_ = bytes;
         pendingAssets_ = {theme->sidebarImagePath, theme->background.poster, theme->background.animation,
-                          theme->appIconPath, theme->splashImagePath};
+                          theme->appIconPath, theme->splashImagePath,
+                          theme->splashAnimationPath, theme->splashVideoPath};
         pendingAssets_.removeAll(QString());
         fetchNextAsset();
         return;
@@ -556,14 +581,16 @@ void SkinLibrary::completeRequest(const QByteArray &bytes, QString error)
                        [](const QFuture<bool> &future) { return future.isFinished(); }),
         pendingValidations_.end());
     const quint64 generation = ++validationGeneration_;
-    auto future = QtConcurrent::run([name, bytes] {
+    auto future = QtConcurrent::run([name, bytes](QPromise<bool> &promise) {
         try {
             QBuffer buffer;
             buffer.setData(bytes);
             buffer.open(QIODevice::ReadOnly);
-            return validAsset(name, buffer, true);
+            promise.addResult(validAsset(name, buffer, true, [&promise](const QImage &, int, int) {
+                return !promise.isCanceled();
+            }));
         } catch (...) {
-            return false;
+            promise.addResult(false);
         }
     });
     pendingValidations_.append(future);
@@ -585,12 +612,16 @@ void SkinLibrary::fetchNextAsset()
         return;
     }
     request_ = Request::Asset;
-    fetch(assetUrl(catalogUrl_, installId_, pendingAssets_.first()), ImageLimit);
+    const auto &name = pendingAssets_.first();
+    fetch(assetUrl(catalogUrl_, installId_, name), assetLimit(name));
 }
 
 void SkinLibrary::completeInstall(const QString &error)
 {
     ++validationGeneration_;
+    if (!error.isEmpty()) {
+        for (auto &future : pendingValidations_) future.cancel();
+    }
     const auto id = std::exchange(installId_, {});
     installName_.clear();
     installVersion_.clear();

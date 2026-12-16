@@ -186,7 +186,7 @@ private slots:
     }
     void migrationAndWindowOwnership() {
         const auto data=QCoreApplication::applicationDirPath()+"/data";QVERIFY(QDir(data).removeRecursively());
-        {AppDatabase db;QString error;QVERIFY2(db.open(&error),qPrintable(error));int id;QVERIFY(db.addProject("Existing",repo,&id));AppDatabase::WorkRecord r;r.projectId=id;r.title="Keep";r.content="body";r.summary="summary";QVERIFY(db.saveWorkRecord(&r));}
+        {AppDatabase db;QString error;QVERIFY2(db.open(&error),qPrintable(error));int id;QVERIFY(db.addProject("Existing",repo,&id));AppDatabase::WorkRecord r;r.projectId=id;r.title="Keep";r.pages={{"First","body"},{"Other","summary"}};QVERIFY(db.saveWorkRecord(&r));}
         QVERIFY(sql({"ALTER TABLE projects ADD COLUMN outline TEXT NOT NULL DEFAULT ''","UPDATE projects SET outline='discard by design'","ALTER TABLE projects DROP COLUMN target_type","ALTER TABLE projects DROP COLUMN target_name","ALTER TABLE projects DROP COLUMN target_user","ALTER TABLE automation_tools DROP COLUMN customized","ALTER TABLE automation_tools DROP COLUMN environment","ALTER TABLE tool_commands DROP COLUMN enabled","ALTER TABLE tool_commands DROP COLUMN position","PRAGMA user_version=7"}));
         AppDatabase db;QString error;QVERIFY2(db.open(&error),qPrintable(error));QCOMPARE(db.projects().size(),1);auto project=db.projects().first();QCOMPARE(project.targetType,QString("local"));QCOMPARE(db.workRecords(project.id).size(),1);
         QVERIFY(sql({"SELECT target_type,target_name,target_user FROM projects"}));

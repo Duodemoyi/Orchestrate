@@ -36,6 +36,8 @@ void makeSchema10Copy(const QString &path)
         database.setDatabaseName(path);
         require(database.open(), database.lastError().text());
         const QStringList statements {
+            QStringLiteral("UPDATE project_work_records SET content=(SELECT content FROM project_record_pages WHERE record_id=project_work_records.id AND position=0)"),
+            QStringLiteral("DROP TABLE project_record_pages"),
             QStringLiteral("DROP INDEX tool_commands_tool_stable_key"),
             QStringLiteral("DROP TABLE workspace_recent_objects"),
             QStringLiteral("DROP TABLE command_notification_preferences"),
@@ -131,7 +133,7 @@ int main(int argc, char **argv)
                 AppDatabase migrated;
                 require(migrated.open(&error), error);
                 const auto restored = migrated.workRecords(projectId).first();
-                require(restored.id == original.id && restored.title == original.title && restored.content == original.content
+                require(restored.id == original.id && restored.title == original.title && restored.pages == original.pages
                             && restored.createdAt == original.createdAt && restored.updatedAt == original.updatedAt,
                         QStringLiteral("Renamed application failed to recover the complete record"));
                 const auto commands = migrated.toolCommands(toolId, &error);
@@ -189,7 +191,7 @@ int main(int argc, char **argv)
             {
                 AppDatabase current;
                 require(current.open(&error), error);
-                require(current.workRecords(projectId).first().content == original.content, QStringLiteral("Current-name source did not take precedence"));
+                require(current.workRecords(projectId).first().pages == original.pages, QStringLiteral("Current-name source did not take precedence"));
             }
             require(readFile(legacyPath) == legacyBytes && readFile(secondPath) == legacyBytes,
                     QStringLiteral("Legacy source was modified"));

@@ -100,8 +100,8 @@ void PersonalNoteEditor::setError(const QString &message)
 void PersonalNoteEditor::updateIcon()
 {
     const NoteIcon icon = editing_ ? draftIcon_ : savedNote_.icon;
-    iconButton_->setIcon(UiTheme::icon(icon == NoteIcon::Idea ? QStringLiteral("idea")
-                                                              : QStringLiteral("calendar-check")));
+    const auto glyph = icon == NoteIcon::Idea ? QStringLiteral("idea") : QStringLiteral("calendar-check");
+    iconButton_->setIcon(UiTheme::accentIcon(glyph));
     iconButton_->setAccessibleName(icon == NoteIcon::Idea ? QStringLiteral("想法") : QStringLiteral("计划安排"));
     iconButton_->setProperty("noteIcon", icon == NoteIcon::Idea ? QStringLiteral("idea") : QStringLiteral("plan"));
 }
@@ -113,7 +113,7 @@ void PersonalNoteEditor::updateTypography()
     iconButton_->setFixedSize(iconSize + 4, iconSize + 4);
     iconButton_->setIconSize(QSize(iconSize, iconSize));
     QFont font = text_->font();
-    font.setPixelSize(narrow ? 22 : 26);
+    font.setPixelSize(narrow ? 19 : 22);
     text_->setFont(font);
 }
 
@@ -124,6 +124,7 @@ void PersonalNoteEditor::beginEdit()
     draftIcon_ = savedNote_.icon;
     text_->setPlainText(savedNote_.text);
     editing_ = true;
+    setComposing(false);
     text_->setReadOnly(false);
     updateIcon();
     setError(QString());
@@ -147,7 +148,9 @@ void PersonalNoteEditor::setComposing(bool composing)
 {
     // Preedit text is painted before it becomes part of the document.
     composing_ = composing;
-    text_->setPlaceholderText(composing ? QString() : QStringLiteral("写一句给下次打开时看的话"));
+    text_->setPlaceholderText(composing ? QString()
+        : editing_ ? QStringLiteral("下次打开时，想提醒自己什么？")
+                   : QStringLiteral("双击写下提醒，下次打开时再看"));
 }
 
 void PersonalNoteEditor::finishEditing()

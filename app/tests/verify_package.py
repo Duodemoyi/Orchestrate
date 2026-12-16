@@ -231,6 +231,12 @@ def verify_database(database_path, schema):
         if schema >= 12:
             image_columns = {row[1] for row in database.execute("PRAGMA table_info(clipboard_items)")}
             assert {"image_hash", "image_bytes"} <= image_columns, "Missing clipboard image storage fields"
+        if schema >= 14:
+            fields = {row[1] for row in database.execute("PRAGMA table_info(project_record_pages)")}
+            assert {"record_id", "position", "name", "content"} <= fields, "Missing record page storage fields"
+            references = database.execute("PRAGMA foreign_key_list(project_record_pages)")
+            assert any(row[2:5] == ("project_work_records", "record_id", "id") and row[6] == "CASCADE"
+                       for row in references), "Missing record page deletion cascade"
         schema11 = None
         if schema >= 11:
             command_columns = {row[1]: row for row in database.execute("PRAGMA table_info(tool_commands)")}

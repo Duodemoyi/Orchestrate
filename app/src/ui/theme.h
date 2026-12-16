@@ -24,6 +24,8 @@ struct LaunchArtwork {
     QColor background;
     QColor text;
     bool fadeOnly = false;
+    QString animationPath;
+    QString videoPath;
 };
 const LaunchArtwork &launchArtwork();
 QColor readableOnBackground(const QColor &preferred);
@@ -63,6 +65,7 @@ void apply(QApplication &app, const QString &paletteId, const QString &layoutId)
 void install(QApplication &app);
 QIcon icon(const QString &name);
 QIcon navigationIcon(const QString &name);
+QIcon accentIcon(const QString &name);
 const SkinCatalogEntry &defaultPalette();
 const QList<SkinCatalogEntry> &builtInPalettes();
 QIcon paletteSwatch(const QString &id);

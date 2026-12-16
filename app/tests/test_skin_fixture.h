@@ -57,6 +57,17 @@ inline QJsonObject manifest(bool hasArtwork = false, const QString &id = Id, con
     return object;
 }
 
+// Two 2x2 frames, 120 ms then 180 ms. The file requests infinite looping.
+inline QByteArray splashGif()
+{
+    auto bytes = QByteArray::fromBase64(
+        "R0lGODlhAgACAIEAADJabgAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQAAgAAACwAAAAAAgACAAAIBgAB"
+        "CAQQEAAh+QQBAgACACwBAAEAAQABAIEyWm7/3HgAAAAAAAAIBAADBAQAOw==");
+    bytes.replace(QByteArray::fromHex("21f904000200"), QByteArray::fromHex("21f904000c00"));
+    bytes.replace(QByteArray::fromHex("21f904010200"), QByteArray::fromHex("21f904011200"));
+    return bytes;
+}
+
 inline QByteArray sidebarImage(const QSize &size = QSize(168, 192))
 {
     QImage image(size, QImage::Format_ARGB32_Premultiplied);

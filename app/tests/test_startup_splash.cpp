@@ -4,6 +4,9 @@
 #include "test_support.h"
 #include "test_skin_fixture.h"
 #include "ui/startupsplash.h"
+#include "ui/splashmedia.h"
+#include "ui/gifframes.h"
+#include "ui/motion.h"
 #include "ui/theme.h"
 #ifdef Q_OS_WIN
 #include "platform/portablelauncher.h"
@@ -12,6 +15,7 @@
 #endif
 
 #include <QApplication>
+#include <QBuffer>
 #include <QComboBox>
 #include <QCryptographicHash>
 #include <QDir>
@@ -30,6 +34,7 @@
 #include <QTimer>
 #include <QVariantAnimation>
 #include <QtTest>
+#include <future>
 
 namespace {
 QImage brand()
@@ -88,6 +93,248 @@ private slots:
     {
         QApplication::setWindowIcon(QIcon(QStringLiteral(":/app-icon/32.png")));
         QVERIFY(!QApplication::windowIcon().pixmap(32).isNull());
+    }
+
+    void singlePassGifKeepsOriginalDelays()
+    {
+        QBuffer buffer;
+        auto bytes = TestSkinFixture::splashGif();
+        bytes.replace(QByteArray::fromHex("21f904000c00"), QByteArray::fromHex("21f904000100"));
+        buffer.setData(bytes);
+        QVERIFY(buffer.open(QIODevice::ReadOnly));
+        QList<int> times;
+        QVERIFY(GifFrames::read(buffer, true, SplashMedia::DurationLimitMs, [&](const QImage &image, int start, int end) {
+            times << start << end;
+            return image.size() == QSize(2, 2);
+        }));
+        QCOMPARE(times, QList<int>({0, 10, 10, 190}));
+    }
+
+    void playerFallbackCancellationAndReuse()
+    {
+        QTemporaryDir dir;
+        const auto gif = dir.filePath("splash.gif");
+        const auto mp4 = dir.filePath("splash.mp4");
+        QVERIFY(TestSkinFixture::writeFile(gif, TestSkinFixture::splashGif()));
+        QVERIFY(TestSkinFixture::writeFile(mp4, "not a video"));
+        SplashMedia::Player player;
+        QSignalSpy done(&player, &SplashMedia::Player::completed);
+        QSignalSpy failed(&player, &SplashMedia::Player::unavailable);
+        QSignalSpy frames(&player, &SplashMedia::Player::frameChanged);
+        player.start(mp4, gif);
+        QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 1500);
+        QCOMPARE(player.frame().size(), QSize(2, 2));
+        QCOMPARE(frames.size(), 2);
+        QCOMPARE(failed.size(), 0);
+        player.start({}, gif);
+        player.stop();
+        player.start(mp4, {});
+        QTRY_COMPARE_WITH_TIMEOUT(failed.size(), 1, 1000);
+        QVERIFY(player.frame().isNull());
+        QCOMPARE(done.size(), 1);
+        QCOMPARE(frames.size(), 2);
+    }
+
+#ifdef Q_OS_WIN
+    void mp4DurationAndFrameBoundary()
+    {
+        QFile over(QFINDTESTDATA("fixtures/splash-901.mp4"));
+        QVERIFY(over.open(QIODevice::ReadOnly));
+        QFile atLimit(QFINDTESTDATA("fixtures/splash-900.mp4"));
+        QVERIFY(atLimit.open(QIODevice::ReadOnly));
+        // Match the player's MTA worker. The Windows GUI thread uses an STA.
+        const auto validate = [](QByteArray bytes, SplashMedia::FrameSink sink = {}) {
+            return std::async(std::launch::async, SplashMedia::decodeVideo, std::move(bytes), std::move(sink)).get();
+        };
+        QVERIFY(!validate(over.readAll()));
+        int frames = 0, lastEnd = 0;
+        QVERIFY(validate(atLimit.readAll(), [&](const QImage &, int, int end) {
+            ++frames;
+            lastEnd = end;
+            return true;
+        }));
+        QCOMPARE(frames, 900);
+        QCOMPARE(lastEnd, 15000);
+
+        // Playback backpressure counts against the decoder deadline, unlike validation.
+        auto theme = TestSkinFixture::theme();
+        theme.splashVideoPath = atLimit.fileName();
+        const auto restore = qScopeGuard([] {
+            UiTheme::setInstalledThemes({});
+            UiTheme::apply(*qApp, "paper", "standard");
+        });
+        UiTheme::setInstalledThemes({theme});
+        UiTheme::apply(*qApp, theme.id, "standard");
+        QWidget window;
+        window.resize(640, 360);
+        window.show();
+        StartupSplash splash({}, brand(), &window);
+        splash.show();
+        QSignalSpy reveal(&splash, &StartupSplash::revealWorkspaceRequested);
+        QElapsedTimer clock;
+        clock.start();
+        splash.start(StartupSplash::timingFor({}), true);
+        QVERIFY(splash.media_);
+        QSignalSpy done(splash.media_, &SplashMedia::Player::completed);
+        QTRY_COMPARE_WITH_TIMEOUT(reveal.size(), 1, 17500);
+        QCOMPARE(done.size(), 1);
+        QVERIFY(clock.elapsed() >= 14900);
+        splash.closeForStartup();
+    }
+
+    void mp4TakesPriorityAndKeepsTopRowOrientation()
+    {
+        QTemporaryDir dir;
+        const auto gif = dir.filePath("splash.gif");
+        QVERIFY(TestSkinFixture::writeFile(gif, TestSkinFixture::splashGif()));
+        const auto mp4 = QFINDTESTDATA("fixtures/splash.mp4");
+        QVERIFY(!mp4.isEmpty());
+        SplashMedia::Player player;
+        QSignalSpy done(&player, &SplashMedia::Player::completed);
+        QSignalSpy failed(&player, &SplashMedia::Player::unavailable);
+        QImage first;
+        connect(&player, &SplashMedia::Player::frameChanged, this, [&] {
+            if (first.isNull()) first = player.frame();
+        });
+        player.start(mp4, gif);
+        QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 2000);
+        QCOMPARE(failed.size(), 0);
+        QCOMPARE(first.size(), QSize(64, 48));
+        QVERIFY(first.pixelColor(10, 5).red() > 220);
+        QVERIFY(first.pixelColor(10, 42).blue() > 220);
+        QVERIFY(player.frame().pixelColor(10, 5).green() > 220);
+    }
+#endif
+
+    void mediaRespectsMotionSkipAndReminder()
+    {
+        QTemporaryDir dir;
+        auto theme = TestSkinFixture::theme();
+        theme.splashAnimationPath = dir.filePath("splash.gif");
+        QVERIFY(TestSkinFixture::writeFile(theme.splashAnimationPath, TestSkinFixture::splashGif()));
+        const auto restore = qScopeGuard([] {
+            UiTheme::setInstalledThemes({});
+            UiTheme::apply(*qApp, "paper", "standard");
+        });
+        UiTheme::setInstalledThemes({theme});
+        UiTheme::apply(*qApp, theme.id, "standard");
+        QCOMPARE(UiTheme::launchArtwork().animationPath, theme.splashAnimationPath);
+        QWidget window;
+        window.resize(640, 360);
+        window.show();
+        StartupSplash reduced({}, brand(), &window);
+        reduced.start({20, 100, 120}, false);
+        QVERIFY(!reduced.media_ && reduced.isStatic());
+        reduced.closeForStartup();
+        StartupSplash skipped({}, brand(), &window);
+        skipped.show();
+        QSignalSpy skip(&skipped, &StartupSplash::finishRequested);
+        skipped.start({20, 100, 120}, true);
+        QVERIFY(skipped.media_);
+        QTest::keyClick(&skipped, Qt::Key_Escape);
+        QCOMPARE(skip.size(), 1);
+        skipped.closeForStartup();
+        StartupSplash note(QStringLiteral("今天继续"), brand(), &window);
+        note.show();
+        QSignalSpy shown(&note, &StartupSplash::revealWorkspaceRequested);
+        QSignalSpy finished(&note, &StartupSplash::finishRequested);
+        QElapsedTimer clock;
+        clock.start();
+        note.start({50, 650, 700}, true);
+        QTRY_VERIFY_WITH_TIMEOUT(note.media_ && !note.media_->frame().isNull(), 1000);
+        window.resize(480, 480);
+        QCOMPARE(note.geometry(), window.rect());
+        QVERIFY(!note.grab().isNull());
+        QTRY_COMPARE_WITH_TIMEOUT(shown.size(), 1, 2000);
+        QVERIFY(clock.elapsed() >= 640);
+        QTest::mouseClick(&note, Qt::LeftButton);
+        QCOMPARE(finished.size(), 1);
+        QCOMPARE(finished.first()[0].toInt(), int(SplashFinishReason::Skipped));
+        QCOMPARE(skip.size(), 1);
+        note.closeForStartup();
+
+        StartupSplash natural({}, brand(), &window);
+        natural.show();
+        QSignalSpy completed(&natural, &StartupSplash::finishRequested);
+        natural.start(StartupSplash::timingFor({}), true);
+        QTRY_COMPARE_WITH_TIMEOUT(completed.size(), 1, 1800);
+        QCOMPARE(completed.first()[0].toInt(), int(SplashFinishReason::Completed));
+        natural.closeForStartup();
+
+        // A clip can disappear between reading the installed theme and opening it.
+        QVERIFY(QFile::remove(theme.splashAnimationPath));
+        StartupSplash missing({}, brand(), &window);
+        missing.show();
+        QSignalSpy fallback(&missing, &StartupSplash::finishRequested);
+        QSignalSpy reveal(&missing, &StartupSplash::revealWorkspaceRequested);
+        missing.start({50, 350, 400}, true);
+        QVERIFY(missing.media_);
+        QTRY_VERIFY_WITH_TIMEOUT(!missing.media_, 1000);
+        QTRY_COMPARE_WITH_TIMEOUT(fallback.size(), 1, 1500);
+        QCOMPARE(fallback.first()[0].toInt(), int(SplashFinishReason::Completed));
+        QCOMPARE(reveal.size(), 0);
+        missing.closeForStartup();
+    }
+
+    void installedAnimationKeepsColdStartAndReplaySeparate()
+    {
+        QVERIFY(resetPortableFixture());
+        const QDir dir(QCoreApplication::applicationDirPath() + "/data/skins/" + TestSkinFixture::Id);
+        auto spec = TestSkinFixture::manifest();
+        spec["startupSplash"] = QJsonObject{{"animation", "splash.gif"}};
+        QVERIFY(TestSkinFixture::writeFile(dir.filePath("theme.json"), TestSkinFixture::json(spec)));
+        QVERIFY(TestSkinFixture::writeFile(dir.filePath("splash.gif"), TestSkinFixture::splashGif()));
+        {
+            AppDatabase db;
+            QVERIFY(db.open());
+            QVERIFY(db.setSetting("appearance_palette", TestSkinFixture::Id));
+        }
+        MainWindow window;
+        QVERIFY(window.ready());
+        StartupCoordinator coordinator;
+        QSignalSpy visible(&coordinator, &StartupCoordinator::homeVisible);
+        QSignalSpy selected(&coordinator, &StartupCoordinator::showHomeRequested);
+        coordinator.startColdStart(window);
+        auto *splash = coordinator.splash();
+        QVERIFY(splash);
+        QCOMPARE(UiTheme::launchArtwork().animationPath, dir.filePath("splash.gif"));
+        if (UiMotion::enabled()) {
+            QVERIFY(splash->media_);
+            QSignalSpy reveal(splash, &StartupSplash::revealWorkspaceRequested);
+            QVERIFY(reveal.wait(1600));
+            QVERIFY(window.centralWidget()->isVisible());
+            QCOMPARE(visible.count(), 0);
+            QVERIFY(window.startupInProgress());
+        } else {
+            QVERIFY(!splash->media_);
+            splash->requestFinish(SplashFinishReason::Skipped);
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(visible.count(), 1, 1600);
+        QCOMPARE(selected.count(), 1);
+        QVERIFY(!window.startupInProgress());
+        QTRY_VERIFY(!window.findChild<StartupSplash *>());
+        const auto navigation = window.findChildren<QPushButton *>("navButton");
+        QVERIFY(navigation.size() > workspacePageIndex(WorkspacePage::Projects));
+        navigation.at(workspacePageIndex(WorkspacePage::Projects))->click();
+        QCOMPARE(window.currentPage(), WorkspacePage::Projects);
+        StartupCoordinator::replay(window);
+        QPointer<StartupSplash> replay = window.findChild<StartupSplash *>();
+        QVERIFY(replay);
+        if (UiMotion::enabled()) {
+            QVERIFY(replay->media_);
+            auto &motion = UiMotion::instance();
+            const auto preference = motion.preference();
+            const auto restoreMotion = qScopeGuard([&] { motion.setPreference(preference); });
+            motion.setPreference(UiMotion::Preference::Off);
+            QVERIFY(!replay->media_ && replay->isStatic());
+        }
+        QTest::keyClick(replay, Qt::Key_Escape);
+        QTRY_VERIFY(replay.isNull());
+        QCOMPARE(window.currentPage(), WorkspacePage::Projects);
+        QCOMPARE(selected.count(), 1);
+        QCOMPARE(visible.count(), 1);
+        UiTheme::setInstalledThemes({});
+        UiTheme::apply(*qApp, "paper", "standard");
     }
 
     void timingIsBoundedForShortLongAndEmptyText()

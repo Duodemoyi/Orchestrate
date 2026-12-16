@@ -6,7 +6,7 @@
 #include "clipboard/clipboardcontent.h"
 #include "clipboard/clipboardmonitor.h"
 #include "widgets/textlayoutguard.h"
-#include "widgets/summaryfield.h"
+#include "ui/editorheader.h"
 #include <QAction>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -638,15 +638,19 @@ void ClipboardPage::editItem(bool creating)
     dialog->setMinimumSize(560,400);
     monitor_->protectEditingItem(item.id,true);
     connect(dialog,&QObject::destroyed,monitor_,[monitor=monitor_,id=item.id]{ monitor->protectEditingItem(id,false); });
-    auto *layout=new QVBoxLayout(dialog); layout->setContentsMargins(22,20,22,20); layout->setSpacing(12);
-    auto *header=new QHBoxLayout; header->setSpacing(16);
-    auto *titleLayout=new QVBoxLayout; titleLayout->setContentsMargins(0,0,0,0);
-    auto *title=addSummaryField(titleLayout,dialog,QStringLiteral("clipboardItemTitle"),QStringLiteral("标题"));
-    title->setText(item.title); title->setMaximumWidth(520);
-    title->setMaxLength(200); title->setPlaceholderText(QStringLiteral("可选，留空时显示内容开头"));
-    header->addLayout(titleLayout,1);
-    header->addWidget(dialog->createSaveStatus(QStringLiteral("clipboardEditorError")),1);
-    layout->addLayout(header);
+    auto *outer = new QVBoxLayout(dialog);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(0);
+    auto *title = new QLineEdit(dialog);
+    title->setObjectName("clipboardItemTitle");
+    title->setAccessibleName(QStringLiteral("标题"));
+    title->setMaxLength(200);
+    title->setText(item.title);
+    title->setPlaceholderText(QStringLiteral("填写标题（可选）"));
+    outer->addWidget(dialog->createEditorHeader(title, "clipboard", "clipboardEditorError"));
+    auto *layout = new QVBoxLayout;
+    UiTheme::setLayoutMetrics(layout, {12, 12, 12, 12}, 8);
+    outer->addLayout(layout, 1);
     const bool editable=creating || item.kind=="text" || item.kind=="html";
     auto *body=new TextLayoutGuard::Edit(dialog); body->setObjectName(QStringLiteral("clipboardItemBody"));
     body->setReadOnly(!editable); TextLayoutGuard::setPlainText(body,editable ? item.text : item.text.left(200000));
@@ -705,8 +709,6 @@ void ClipboardPage::editItem(bool creating)
         refreshItems();
         return true;
     };
-    auto *shortcut=new QShortcut(QKeySequence::Save,dialog); shortcut->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(shortcut,&QShortcut::activated,dialog,[dialog]{ dialog->saveDraft(); });
     validate();
     if (workspace) workspace->present(key,dialog,this);
     else { dialog->exec(); delete dialog; }

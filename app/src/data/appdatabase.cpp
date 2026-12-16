@@ -134,6 +134,13 @@ bool AppDatabase::open(QString *errorMessage)
         return fail(errorMessage, QStringLiteral("数据库来自更新版本的 Orchestrate。请使用新版程序，或同时恢复旧版程序与数据库备份。"));
     }
     if (version == CurrentSchemaVersion) {
+        QSqlQuery pages(database);
+        if (!pages.exec("SELECT record_id,position,name,content FROM project_record_pages LIMIT 0")) {
+            setError(errorMessage, pages);
+            database.close();
+            return false;
+        }
+        pages.finish();
         if (ensureClipboardFingerprintIndex(database, errorMessage)
             && ensureWorkspaceSchema(database, errorMessage)) return true;
         database.close();
@@ -317,6 +324,28 @@ bool AppDatabase::open(QString *errorMessage)
             "ALTER TABLE tool_commands ADD COLUMN control INTEGER NOT NULL DEFAULT 0 "
             "CHECK(control IN (0,1))"));
         if (!migrated) setError(errorMessage, controls);
+    }
+    if (migrated && version < 14) {
+        // Move both legacy fields verbatim inside the migration transaction.
+        // Empty records have no pages. A named page may itself have an empty body.
+        QSqlQuery pages(database);
+        migrated = pages.exec(QStringLiteral(R"SQL(
+            CREATE TABLE IF NOT EXISTS project_record_pages (
+                record_id INTEGER NOT NULL REFERENCES project_work_records(id) ON DELETE CASCADE,
+                position INTEGER NOT NULL CHECK(position >= 0),
+                name TEXT NOT NULL CHECK(length(trim(name)) > 0),
+                content TEXT NOT NULL,
+                PRIMARY KEY(record_id, position)
+            )
+        )SQL"))
+            && pages.exec(QStringLiteral(
+                "INSERT INTO project_record_pages SELECT id,0,'正文',content FROM project_work_records WHERE content<>''"))
+            && pages.exec(QStringLiteral(
+                "INSERT INTO project_record_pages SELECT id,CASE WHEN content='' THEN 0 ELSE 1 END,'原摘要',summary "
+                "FROM project_work_records WHERE summary<>''"))
+            && pages.exec(QStringLiteral(
+                "UPDATE project_work_records SET content='',summary='' WHERE content<>'' OR summary<>''"));
+        if (!migrated) setError(errorMessage, pages);
     }
     if (migrated) migrated = ensureWorkspaceSchema(database, errorMessage);
     if (migrated) migrated = ensureClipboardFingerprintIndex(database, errorMessage);

@@ -50,6 +50,9 @@ void StartupCoordinator::startColdStart(MainWindow &window)
 
     // Install the opaque layer before the frame can be exposed.
     splash_ = makeSplash(window);
+    // Prepare the real page under the fading overlay. Startup confirmation and
+    // navigation stay in finishSplash, and explicit replay never changes pages.
+    connect(splash_, &StartupSplash::revealWorkspaceRequested, window.centralWidget(), &QWidget::show);
     connect(splash_, &StartupSplash::finishRequested,
             this, &StartupCoordinator::finishSplash);
     present(splash_);

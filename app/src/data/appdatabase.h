@@ -16,7 +16,7 @@ class WorkspaceRepository;
 class AppDatabase
 {
 public:
-    static constexpr int CurrentSchemaVersion = 13;
+    static constexpr int CurrentSchemaVersion = 14;
 
     struct ClipboardTab {
         int id = 0;
@@ -61,15 +61,22 @@ public:
         bool starred = false;
     };
 
+    struct RecordPage {
+        QString name;
+        QString content;
+        bool operator==(const RecordPage &other) const {
+            return name == other.name && content == other.content;
+        }
+    };
+
     struct WorkRecord {
         int id = 0;
         int projectId = 0;
         QString title;
-        QString content;
+        QList<RecordPage> pages;
         QDateTime createdAt;
         QDateTime updatedAt;
         int folderId = 0;
-        QString summary;
     };
 
     struct ToolGroup {

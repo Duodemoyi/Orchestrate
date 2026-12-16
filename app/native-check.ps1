@@ -29,7 +29,11 @@ try {
     Invoke-NativeCheck 'heading-text-test/HeadingTextTest' @('nativeCaptionRepaint')
     Invoke-NativeCheck 'heading-text-test/HeadingTextTest' @('themedTaskNotifications', 'notificationOpensItsOwnTool')
     Invoke-NativeCheck 'home-page-test/HomePageTest' @('optionalFirstRun', 'backupAndRestoreDialogs')
-    Invoke-NativeCheck 'startup-splash-test/StartupSplashTest' @('coordinatorConsumesFirstFrameSkip',
+    Invoke-NativeCheck 'record-pages-test/RecordPagesTest' @('namedPagesAndUndo', 'compactLayoutAndKeyboard', 'failedPageWriteRollsBackWholeRecord')
+    Invoke-NativeCheck 'startup-splash-test/StartupSplashTest' @('singlePassGifKeepsOriginalDelays',
+        'playerFallbackCancellationAndReuse', 'mp4TakesPriorityAndKeepsTopRowOrientation', 'mp4DurationAndFrameBoundary',
+        'mediaRespectsMotionSkipAndReminder', 'installedAnimationKeepsColdStartAndReplaySeparate',
+        'coordinatorConsumesFirstFrameSkip',
         'coldStartKeepsTheHomeFrame', 'hiddenDuringStartupConfirmsHomeOnlyOnRestore',
         'emptyRepositoryUsesWelcomeAndTrayRestoreNeverReplays')
 } finally {

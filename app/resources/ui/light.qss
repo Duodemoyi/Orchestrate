@@ -23,7 +23,6 @@ QLabel#muted, QLabel#sourceText, QLabel#fieldHelp, QLabel#recordHint, QLabel#mat
 }
 QLabel#emptyViewHint { color: @muted@; font-size: 13px; padding: 20px; }
 QLabel#emptyStateMessage { color: @muted@; font-size: 13px; }
-QLabel#recordSaveStatus { font-size: 12px; }
 QLabel[uiRole="muted"] { color: @muted@; }
 QLabel[uiRole="error"], QLabel#clipboardStatus { color: @danger@; }
 QLabel[uiRole="success"] { color: @success@; }
@@ -161,7 +160,27 @@ QTabBar::tab { color: @muted@; background: transparent; border: 1px solid transp
 QTabBar::tab:hover { background: @hover@; }
 QTabBar::tab:selected { color: @selectionText@; background: @selection@; border-color: @controlBorder@; font-weight: 600; }
 QTabBar::tab:focus { border-color: @accent@; }
-QTabBar#recordSectionTabs::tab:last { margin-right: 0; }
+QFrame#contentHeader QToolButton { padding: 0; }
+QFrame#contentHeader QToolButton[uiRole="saveDot"],
+QFrame#contentHeader QToolButton[uiRole="saveCheck"],
+QFrame#contentHeader QToolButton[uiRole="saveError"] {
+    background: transparent; border-color: transparent; color: @accent@; font-size: 13px;
+}
+QFrame#contentHeader QToolButton[uiRole="saveCheck"] { color: @success@; font-size: 17px; font-weight: 600; }
+QFrame#contentHeader QToolButton[uiRole="saveError"] { background: @dangerBackground@; color: @danger@; font-size: 17px; font-weight: 600; }
+QFrame#contentHeader QToolButton[uiRole="saveDot"]:hover { background: @hover@; }
+QFrame#contentHeader QToolButton:focus { border-color: @focus@; }
+QFrame#editorDivider { background: @border@; border: none; }
+QToolButton#recordPreviousPage:disabled { background: transparent; border-color: transparent; }
+QToolButton#recordPageNumber:checked { background: @selection@; color: @selectionText@; font-weight: 600; }
+QToolButton#recordPageMenu { color: @muted@; font-size: 17px; }
+QToolButton#recordPageMenu::menu-indicator { image: none; width: 0; }
+QToolButton#recordPageName { font-size: 15px; color: @recentActionText@; }
+QLineEdit#clipboardItemTitle, QTextEdit#workRecordTitle {
+    font-size: 16px; font-weight: 600; padding: 7px 5px; background: transparent; border-color: transparent;
+}
+QLineEdit#clipboardItemTitle:hover, QTextEdit#workRecordTitle:hover { background: @hover@; }
+QLineEdit#clipboardItemTitle:focus, QTextEdit#workRecordTitle:focus { border-color: @focus@; background: @controlSurface@; }
 QTabBar#projectStatusTabs::tab { color: @text@; border-color: @controlBorder@; border-radius: 0; margin-right: 0; }
 QTabBar#projectStatusTabs::tab:first { border-top-left-radius: 6px; border-bottom-left-radius: 6px; }
 QTabBar#projectStatusTabs::tab:last { border-top-right-radius: 6px; border-bottom-right-radius: 6px; margin-left: -1px; }
@@ -178,7 +197,7 @@ QTabBar#clipboardTabs QToolButton { padding: 0; }
 QTabWidget::pane { border: 1px solid @border@; border-radius: 6px; background: @surface@; }
 QFrame#summaryField { background: @surface@; border: none; }
 QLabel#summaryCaption { color: @muted@; padding: 6px 12px 6px 0; }
-QFrame#summaryField QLineEdit, QLineEdit#workRecordTitle, QTextEdit#workRecordTitle { padding: 7px 10px; }
+QFrame#summaryField QLineEdit { padding: 7px 10px; }
 QFrame#textColorToolbar, QFrame#imageActionToolbar {
     background: @surface@;
     border: 1px solid @controlBorder@;
@@ -302,17 +321,23 @@ QDialog#skinManagerDialog QLineEdit#skinSearch, QDialog#skinManagerDialog QTreeW
 }
 QDialog#skinManagerDialog QLabel#skinManagerStatus { font-size: 14px; }
 QWidget#homePage QLabel#cardTitle { font-size: @recentTitleSize@; }
+QStackedWidget#recentProjectsStack, QStackedWidget#recentToolsStack {
+    border-top: 1px solid @border@; padding-top: 6px;
+}
 QListWidget#recentProjects, QListWidget#recentTools {
     font-size: @recentItemSize@; border: none; background: transparent; padding: 0;
 }
-QLabel#recentProjectsState, QLabel#recentToolsState,
-QPushButton#openProjectsModule, QPushButton#openToolsModule { font-size: @recentStateSize@; }
+QLabel#recentProjectsState, QLabel#recentToolsState { font-size: @recentStateSize@; }
+QPushButton#openProjectsModule, QPushButton#openToolsModule {
+    font-size: @recentStateSize@; color: @recentActionText@; padding: 6px;
+}
+QPushButton#openProjectsModule:pressed, QPushButton#openToolsModule:pressed { color: @selectionText@; }
 QListWidget#recentProjects::item, QListWidget#recentTools::item {
-    min-height: @recentRowHeight@; border: none; padding: 0 9px;
+    min-height: @recentRowHeight@; border: none; padding: 0 4px;
 }
 QListWidget#recentProjects::item:hover, QListWidget#recentTools::item:hover { background: @hover@; }
 QListWidget#recentProjects::item:selected, QListWidget#recentTools::item:selected { background: @selection@; }
-QPlainTextEdit#personalNoteText { color: @text@; background: transparent; border: none; padding: 0; }
+QPlainTextEdit#personalNoteText { color: @text@; background: transparent; border: none; padding: 3px 0; }
 QPlainTextEdit#personalNoteText:focus { border: none; }
 QToolButton#personalNoteIcon { padding: 0; background: transparent; border: 1px solid transparent; border-radius: 7px; }
 QToolButton#personalNoteIcon:hover { background: @hover@; }

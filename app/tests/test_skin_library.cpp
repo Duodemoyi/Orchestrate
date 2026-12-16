@@ -232,6 +232,108 @@ private slots:
         QVERIFY(!QFileInfo::exists(skin->appIconPath) && !QFileInfo::exists(skin->splashImagePath));
     }
 
+    void splashGifIsValidatedBeforePublishing()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid() && writeInstalled(dir.path()));
+        Network network;
+        auto entry = catalogEntry();
+        entry["version"] = "2.0.0";
+        auto config = manifest();
+        config["version"] = entry.value("version");
+        config["startupSplash"] = QJsonObject{{"animation", "splash.gif"}};
+        const auto path = ManifestPath.section('/', 0, -2) + "/splash.gif";
+        network.responses = {{CatalogPath, {catalog({entry})}}, {ManifestPath, {json(config)}},
+                             {path, {sidebarImage()}}};
+        SkinLibrary library(dir.path(), nullptr, CatalogUrl, &network);
+        QVERIFY(fetchCatalog(library));
+        QSignalSpy finished(&library, &SkinLibrary::installFinished);
+        library.installTheme(Id);
+        QTRY_COMPARE(finished.count(), 1);
+        QVERIFY(!finished.last()[1].toString().isEmpty());
+        QVERIFY(library.installedTheme(Id)->version.isEmpty());
+        auto slow = splashGif();
+        // 1483 + 18 centiseconds exceeds the limit by one GIF tick.
+        slow.replace(QByteArray::fromHex("21f904000c00"), QByteArray::fromHex("21f90400cb05"));
+        network.responses[path].body = slow;
+        library.installTheme(Id);
+        QTRY_COMPARE(finished.count(), 2);
+        QVERIFY(!finished.last()[1].toString().isEmpty());
+        QVERIFY(library.installedTheme(Id)->version.isEmpty());
+        slow.replace(QByteArray::fromHex("21f90400cb05"), QByteArray::fromHex("21f90400ca05"));
+        network.responses[path].body = slow; // Exactly 15 s.
+        library.installTheme(Id);
+        QTRY_COMPARE(finished.count(), 3);
+        QVERIFY(finished.last()[1].toString().isEmpty());
+        const auto gif = dir.filePath(Id + "/splash.gif");
+        QVERIFY(QFileInfo::exists(gif));
+        QVERIFY(writeFile(gif, "damaged"));
+        QVERIFY(library.installedTheme(Id)); // A lost optional animation must not discard the theme.
+        QVERIFY(library.removeTheme(Id));
+        QVERIFY(!QFileInfo::exists(gif));
+    }
+
+    void leavesUndeclaredPersonalClipsUntouched()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid() && writeInstalled(dir.path()));
+        const auto video = dir.filePath(Id + "/splash.mp4");
+        QVERIFY(writeFile(video, "private"));
+        SkinLibrary library(dir.path());
+        QVERIFY(!library.removeTheme(Id));
+        QVERIFY(QFileInfo::exists(video));
+    }
+
+    void videoValidationDoesNotPublishPartialPackages()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Network network;
+        auto spec = manifest();
+        spec["startupSplash"] = QJsonObject{{"video", "splash.mp4"}, {"animation", "splash.gif"}};
+        const auto base = ManifestPath.section('/', 0, -2);
+        const auto video = base + "/splash.mp4";
+        network.responses = {{CatalogPath, {catalog()}}, {ManifestPath, {json(spec)}},
+                             {base + "/splash.gif", {splashGif()}}, {video, {splashGif()}}};
+        SkinLibrary library(dir.path(), nullptr, CatalogUrl, &network);
+        QVERIFY(fetchCatalog(library));
+        QSignalSpy finished(&library, &SkinLibrary::installFinished);
+        library.installTheme(Id);
+        QTRY_COMPARE(finished.size(), 1);
+        QVERIFY(!finished.last()[1].toString().isEmpty());
+        QVERIFY(!library.installedTheme(Id));
+        QFile clip(QFINDTESTDATA("fixtures/splash.mp4"));
+        QVERIFY(clip.open(QIODevice::ReadOnly));
+        const auto bytes = clip.readAll();
+        network.responses[video].body = bytes.left(32); // Valid ftyp, no playable stream.
+        library.installTheme(Id);
+        QTRY_COMPARE(finished.size(), 2);
+        QVERIFY(!finished.last()[1].toString().isEmpty());
+        QVERIFY(!library.installedTheme(Id));
+        network.responses[video].body = bytes;
+        network.responses[video].contentLength = 32 * 1024 * 1024 + 1;
+        library.installTheme(Id);
+        QTRY_COMPARE(finished.size(), 3);
+        QVERIFY(!finished.last()[1].toString().isEmpty());
+        QVERIFY(!QFileInfo::exists(dir.filePath(Id)));
+#ifdef Q_OS_WIN
+        network.responses[video].contentLength = 32 * 1024 * 1024;
+        library.installTheme(Id);
+        QTRY_COMPARE(finished.size(), 4);
+        QVERIFY2(finished.last()[1].toString().isEmpty(), qPrintable(finished.last()[1].toString()));
+        const auto skin = library.installedTheme(Id);
+        QVERIFY(skin && skin->background.animation.isEmpty());
+        QCOMPARE(skin->splashVideoPath, dir.filePath(Id + "/splash.mp4"));
+        QCOMPARE(skin->splashAnimationPath, dir.filePath(Id + "/splash.gif"));
+        QVERIFY(QFile::remove(skin->splashVideoPath));
+        const auto offline = library.installedTheme(Id);
+        QVERIFY(offline && offline->splashVideoPath.isEmpty() && !offline->splashAnimationPath.isEmpty());
+        QVERIFY(writeFile(skin->splashVideoPath, bytes));
+        QVERIFY(library.removeTheme(Id));
+        QVERIFY(!QFileInfo::exists(dir.filePath(Id)));
+#endif
+    }
+
     void rejectsBrokenPackages_data()
     {
         QTest::addColumn<QByteArray>("configuration");
@@ -250,6 +352,9 @@ private slots:
         badField("image-path", "sidebarImage", QStringLiteral("../sidebar.png"));
         badField("icon-path", "appIcon", QStringLiteral("../app-icon.png"));
         badField("splash-path", "startupSplash", QJsonObject{{"image", "../splash.png"}});
+        badField("splash-video-path", "startupSplash", QJsonObject{{"video", "../splash.mp4"}});
+        badField("splash-animation-path", "startupSplash", QJsonObject{{"animation", "background.gif"}});
+        badField("splash-video-type", "startupSplash", QJsonObject{{"video", false}});
         badField("splash-type", "startupSplash", true);
         badField("splash-effect", "startupSplash", QJsonObject{{"effect", "unknown"}});
         badField("background-missing-poster", "workspaceBackground", QJsonObject{});
