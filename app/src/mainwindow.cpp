@@ -34,6 +34,7 @@
 #include <QAction>
 #include <QPixmap>
 #include <QPixmapCache>
+#include <QScreen>
 #include <QScrollBar>
 #include <QThread>
 #include <QApplication>
@@ -74,6 +75,7 @@ using namespace Preferences;
 namespace {
 const QString SkinManagerKey = QStringLiteral("skin-library");
 constexpr int WorkspaceGraceMs = 4000;
+constexpr QSize DefaultWindowSize(1180, 760);
 
 std::optional<bool> systemBatteryPower()
 {
@@ -97,7 +99,7 @@ MainWindow::MainWindow(QWidget *parent, std::unique_ptr<AutoStart> autoStart, QN
     setWindowTitle(QApplication::applicationDisplayName());
     UiTheme::install(*qApp);
     setMinimumSize(980, 640);
-    resize(1180, 760);
+    resize(DefaultWindowSize);
 
     QString databaseError;
     if (!database_.open(&databaseError)) {
@@ -277,13 +279,33 @@ void MainWindow::prepareNativeWindow()
         header->layout()->setContentsMargins(margins);
     }
 #endif
-    if (!resumeGeometry_.isEmpty()) restoreGeometry(std::exchange(resumeGeometry_, {}));
+    if (!resumeGeometry_.isEmpty() && !restoreGeometry(std::exchange(resumeGeometry_, {}))) {
+        // Qt can reject saved bounds after a display or DPI change.
+        const auto available = screen()->availableGeometry();
+        resize(DefaultWindowSize.boundedTo(available.size()));
+        move(available.center() - rect().center());
+    }
 }
 
 void MainWindow::setVisible(bool visible)
 {
     if (visible) ensureWorkspace();
     QMainWindow::setVisible(visible);
+#ifdef Q_OS_WIN
+    if (visible && resumePlacement_) {
+        const auto placement = *resumePlacement_;
+        resumePlacement_.reset();
+        const auto hwnd = reinterpret_cast<HWND>(internalWinId());
+        WINDOWPLACEMENT current{};
+        current.length = sizeof(current);
+        if (IsZoomed(hwnd) && !IsIconic(hwnd) && screen()->availableGeometry() == placement.workArea
+            && devicePixelRatioF() == placement.scale && GetWindowPlacement(hwnd, &current)) {
+            const auto &r = placement.frame;
+            current.rcNormalPosition = {r.x(), r.y(), r.x() + r.width(), r.y() + r.height()};
+            SetWindowPlacement(hwnd, &current);
+        }
+    }
+#endif
 }
 
 WorkspaceNavigator &MainWindow::workspaceNavigator()
@@ -405,6 +427,23 @@ void MainWindow::releaseHiddenWorkspace()
         if (child->isWindow() && child->isVisible()) return;
     releaseIdlePages();
     resumeGeometry_ = saveGeometry();
+    if (isMaximized()) {
+#ifdef Q_OS_WIN
+        // The expanded caption has different frame margins when maximized.
+        // Keep Windows' exact restore rectangle to avoid drift on every wake.
+        WINDOWPLACEMENT placement{};
+        placement.length = sizeof(placement);
+        if (QApplication::platformName() == "windows"
+            && GetWindowPlacement(reinterpret_cast<HWND>(internalWinId()), &placement)) {
+            const auto &r = placement.rcNormalPosition;
+            resumePlacement_ = RestorePlacement{{r.left, r.top, r.right - r.left, r.bottom - r.top},
+                                                screen()->availableGeometry(), devicePixelRatioF()};
+        }
+#endif
+        // A recreated native window starts normal. Let restoreGeometry apply
+        // the normal bounds before requesting maximization on the new handle.
+        setWindowState(Qt::WindowNoState);
+    }
     if (testAttribute(Qt::WA_WState_Created)) destroy();
     releaseCaches();
 }

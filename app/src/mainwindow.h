@@ -114,6 +114,14 @@ private:
     bool pasteOnUse_ = false;
     std::array<QWidget *, WorkspacePageOrder.size()> modules_{};
     QByteArray resumeGeometry_;
+#ifdef Q_OS_WIN
+    struct RestorePlacement {
+        QRect frame;
+        QRect workArea;
+        qreal scale;
+    };
+    std::optional<RestorePlacement> resumePlacement_;
+#endif
     WorkspacePage resumePage_ = WorkspacePage::Home;
     int resumeProject_ = 0;
     int resumeTool_ = 0;

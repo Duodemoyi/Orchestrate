@@ -238,6 +238,59 @@ private slots:
         }
     }
 
+    void maximizedWindowRestoresNormalSizeAfterTrayRelease()
+    {
+        QVERIFY(preparePortableFixture());
+        MainWindow window(nullptr, std::make_unique<AutoStart>(nullptr, nullptr, "test.exe"),
+                          nullptr, {}, MainWindow::StartMode::Home);
+        window.showMainWindow();
+        QTRY_VERIFY(window.mainWindowVisible());
+        auto *release = window.findChild<QTimer *>("workspaceReleaseTimer");
+        auto *tray = window.findChild<QSystemTrayIcon *>();
+        QVERIFY(release && tray);
+        const auto hwnd = [&] { return reinterpret_cast<HWND>(window.internalWinId()); };
+
+        for (const QSize size : {QSize(1180, 760), QSize(1100, 700), QSize(980, 640)}) {
+            window.setGeometry(QRect(QPoint(80, 80), size));
+            QCoreApplication::processEvents();
+            // Use a native round trip as the baseline. Windows may enforce
+            // a slightly taller minimum when restoring the expanded caption.
+            const QRect requested = window.geometry();
+            SendMessageW(hwnd(), WM_SYSCOMMAND, SC_MAXIMIZE, 0);
+            QTRY_VERIFY(window.isMaximized() && IsZoomed(hwnd()));
+            SendMessageW(hwnd(), WM_SYSCOMMAND, SC_RESTORE, 0);
+            QTRY_VERIFY(!window.isMaximized() && !IsZoomed(hwnd()));
+            const QRect normal = window.geometry();
+            if (size != window.minimumSize()) QCOMPARE(normal, requested);
+            window.setGeometry(requested);
+            QCoreApplication::processEvents();
+            SendMessageW(hwnd(), WM_SYSCOMMAND, SC_MAXIMIZE, 0);
+            QTRY_VERIFY(window.isMaximized() && IsZoomed(hwnd()));
+            const QSize maximized = window.size();
+
+            // Both paths destroy the HWND. Repeating before restore catches
+            // accumulation of the expanded caption's frame margins.
+            for (int i = 0; i < 3; ++i) {
+                if (i == 1 && tray->isVisible()) {
+                    QVERIFY(!window.close());
+                } else {
+                    window.hide();
+                    QVERIFY(release->isActive());
+                    release->start(0);
+                }
+                QTRY_VERIFY(!window.internalWinId());
+                if (i == 1) emit tray->activated(QSystemTrayIcon::Trigger);
+                else window.showMainWindow();
+                QTRY_VERIFY(window.mainWindowVisible());
+                QTRY_VERIFY(window.isMaximized() && IsZoomed(hwnd()));
+                QTRY_COMPARE(window.size(), maximized);
+            }
+            SendMessageW(hwnd(), WM_SYSCOMMAND, SC_RESTORE, 0);
+            QTRY_VERIFY(!window.isMaximized() && !IsZoomed(hwnd()));
+            QTRY_COMPARE(window.geometry(), normal);
+        }
+    }
+
     void clipboardDefaultRegistersAndDispatches()
     {
         const QKeyCombination key(Qt::AltModifier, Qt::Key_D);
