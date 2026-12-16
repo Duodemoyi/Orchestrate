@@ -259,6 +259,9 @@ add_test(NAME startup_splash COMMAND StartupSplashTest
 set_tests_properties(startup_splash PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;PATH=${test_path}" TIMEOUT 60)
 
+# Only these suites use TestSupport::repetitions.
+set_property(TEST heading_text workspace_navigation run_coordinator startup_splash APPEND PROPERTY LABELS stress)
+
 add_executable(ConfigurableToolsTest test_configurable_tools.cpp)
 target_include_directories(ConfigurableToolsTest PRIVATE ../src)
 target_link_libraries(ConfigurableToolsTest PRIVATE Qt6::Widgets Qt6::Sql Qt6::Test OrchestrateUi)

@@ -68,6 +68,9 @@ private:
     void stopAnimationAndTimer();
     void startMedia(const QString &video, const QString &animation);
     void useStaticArtwork();
+    void loadStillFrame();
+    QRect introRect(const QSize &frameSize) const;
+    int noteTop() const;
     void fadeToWorkspace();
     void drawText(QPainter &painter);
     void rebuildTextLayout();
@@ -77,6 +80,7 @@ private:
     const bool hasNote_;
     QString text_;
     QImage brand_;
+    QImage introFrame_;
     SplashState state_ = SplashState::Showing;
     SplashTiming timing_;
     QVariantAnimation *animation_ = nullptr;

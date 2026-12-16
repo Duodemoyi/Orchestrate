@@ -26,6 +26,9 @@ struct LaunchArtwork {
     bool fadeOnly = false;
     QString animationPath;
     QString videoPath;
+    // Built-in artwork is decoded only for the lifetime of a splash.
+    QString firstFramePath;
+    QString stillFramePath;
 };
 const LaunchArtwork &launchArtwork();
 QColor readableOnBackground(const QColor &preferred);

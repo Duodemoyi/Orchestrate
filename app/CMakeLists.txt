@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(Orchestrate VERSION 1.4.0 LANGUAGES CXX)
+project(Orchestrate VERSION 1.4.1 LANGUAGES CXX)
 
 option(ORCHESTRATE_DEV_BUILD "Use the development executable and display name" ON)
 if(ORCHESTRATE_DEV_BUILD)
@@ -38,7 +38,7 @@ add_library(OrchestrateUi STATIC src/ui/theme.cpp src/ui/theme.h
     src/ui/skinlibrary.cpp src/ui/skinlibrary.h
     src/ui/contentworkspace.cpp src/ui/contentworkspace.h
     src/ui/pagetransition.cpp src/ui/pagetransition.h
-    resources/ui/uitheme.qrc resources/resources.qrc)
+    resources/ui/uitheme.qrc resources/resources.qrc resources/intro.qrc)
 target_link_libraries(OrchestrateUi PUBLIC Qt6::Widgets Qt6::Network)
 target_link_libraries(OrchestrateUi PRIVATE Qt6::Concurrent)
 target_include_directories(OrchestrateUi PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)

@@ -126,10 +126,18 @@ void StartupSplash::start()
 void StartupSplash::start(const SplashTiming &timing, bool animated)
 {
     if (started_ || state_ != SplashState::Showing) return;
+    // A hidden widget may still be waiting for its first resize event.
+    if (layoutSize_ != size()) rebuildTextLayout();
     started_ = true;
     timing_ = timing;
     animated_ = animated;
-    if (animated_) {
+    const auto &art = UiTheme::launchArtwork();
+    if (!art.stillFramePath.isEmpty()) {
+        if (animated_) introFrame_.load(art.firstFramePath, "PNG");
+        else loadStillFrame();
+    }
+    // The film supplies its own brand reveal. Animate only a real reminder.
+    if (animated_ && (hasNote_ || art.stillFramePath.isEmpty())) {
         progress_ = 0.0;
         animation_->setDuration(timing_.revealMs);
         animation_->start();
@@ -137,7 +145,6 @@ void StartupSplash::start(const SplashTiming &timing, bool animated)
         // Reduced motion changes only painting, never the calculated stay time.
         progress_ = 1.0;
     }
-    const auto &art = UiTheme::launchArtwork();
     if (animated_ && (!art.videoPath.isEmpty() || !art.animationPath.isEmpty()))
         startMedia(art.videoPath, art.animationPath);
     else
@@ -177,8 +184,17 @@ void StartupSplash::useStaticArtwork()
     media_->stop();
     media_->deleteLater();
     media_ = nullptr;
+    if (!UiTheme::launchArtwork().stillFramePath.isEmpty()) loadStillFrame();
     finishTimer_->start(qMax(1, timing_.totalMs - int(elapsed_.elapsed())));
     update();
+}
+
+void StartupSplash::loadStillFrame()
+{
+    animation_->stop();
+    progress_ = 1.0;
+    animated_ = false;
+    introFrame_.load(UiTheme::launchArtwork().stillFramePath, "PNG");
 }
 
 void StartupSplash::fadeToWorkspace()
@@ -284,7 +300,9 @@ void StartupSplash::rebuildTextLayout()
         const int availableIconHeight = qFloor(height() - top - gap - bottom
                                                - candidate->boundingRect().height());
         const int candidateIcon = qMax(0, qMin(baseIconSide, availableIconHeight));
-        if (candidateIcon >= 24 || (pixelSize <= 6 && candidate->boundingRect().height()
+        const bool fitsIntro = UiTheme::launchArtwork().stillFramePath.isEmpty()
+            || !hasNote_ || candidate->boundingRect().height() <= height() * 0.42;
+        if ((fitsIntro && candidateIcon >= 24) || (pixelSize <= 6 && candidate->boundingRect().height()
                                     <= height() - top - gap - bottom)) {
             selected = std::move(candidate);
             selectedIconSide = candidateIcon;
@@ -327,6 +345,22 @@ void StartupSplash::rebuildTextLayout()
     layoutSize_ = size();
 }
 
+int StartupSplash::noteTop() const
+{
+    return height() - qMin(40, height() / 12) - qCeil(textLayout_->boundingRect().height());
+}
+
+QRect StartupSplash::introRect(const QSize &frameSize) const
+{
+    // The star under the wordmark ends above row 800 of the 1024-pixel
+    // master. Use the blank lower part first, then reduce the whole film.
+    const int limit = hasNote_ ? qMax(1, noteTop() - qBound(6, height() / 32, 24)) : height();
+    const int available = qMin(height(), limit * 1024 / 800);
+    const QSize scaled = frameSize.scaled(width(), available, Qt::KeepAspectRatio);
+    const int top = qMin((height() - scaled.height()) / 2, limit - qCeil(scaled.height() * 800.0 / 1024));
+    return QRect(QPoint((width() - scaled.width()) / 2, qMax(0, top)), scaled);
+}
+
 void StartupSplash::paintEvent(QPaintEvent *event)
 {
     Q_UNUSED(event);
@@ -337,6 +371,16 @@ void StartupSplash::paintEvent(QPaintEvent *event)
     painter.fillRect(rect(), base);
     painter.setRenderHint(QPainter::Antialiasing, true);
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    if (!started_ && !art.stillFramePath.isEmpty()) return;
+    if (!introFrame_.isNull()) {
+        const auto &frame = media_ && !media_->frame().isNull() ? media_->frame() : introFrame_;
+        painter.drawImage(introRect(frame.size()), frame);
+        if (hasNote_ && textLayout_) {
+            painter.translate(0, noteTop() - textOrigin_.y());
+            drawText(painter);
+        }
+        return;
+    }
     if (media_) {
         const auto &frame = media_->frame().isNull() ? art.backdrop : media_->frame();
         if (!frame.isNull()) {
@@ -344,7 +388,7 @@ void StartupSplash::paintEvent(QPaintEvent *event)
             painter.drawImage(QStyle::alignedRect(Qt::LeftToRight, Qt::AlignCenter, scaled, rect()), frame);
         }
         if (hasNote_ && textLayout_) {
-            const qreal y = height() - qMin(40, height() / 12) - textLayout_->boundingRect().height();
+            const qreal y = noteTop();
             QLinearGradient veil(0, qMax(0.0, y - 90), 0, qMax(1.0, y - 4));
             auto clear = base;
             clear.setAlpha(0);
@@ -375,16 +419,7 @@ void StartupSplash::paintEvent(QPaintEvent *event)
         painter.fillRect(rect(), glow);
     }
     if (!icon.isEmpty() && !brand_.isNull()) {
-        if (animated_ && progress_ < 0.45) {
-            const qreal t = progress_ / 0.45;
-            const qreal inset = icon.width() * 0.035 * (1 - t);
-            painter.save();
-            painter.setOpacity(0.55 + 0.45 * t);
-            painter.drawImage(QRectF(icon).adjusted(inset, inset, -inset, -inset), brand_);
-            painter.restore();
-        } else {
-            painter.drawImage(icon, brand_);
-        }
+        painter.drawImage(icon, brand_);
     } else if (icon.width() >= 12) {
         const int inset = qMin(18, icon.width() / 4);
         painter.save();

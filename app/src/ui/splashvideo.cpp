@@ -2,6 +2,7 @@
 
 #ifdef Q_OS_WIN
 #include <QDeadlineTimer>
+#include <QtEndian>
 #include <qt_windows.h>
 #include <mfapi.h>
 #include <mfidl.h>
@@ -122,8 +123,14 @@ QImage copyFrame(IMFSample *sample, const QSize &size, LONG stride, int rows)
     const auto pitch = qAbs(qint64(stride));
     if (pitch * rows <= length) {
         const auto *top = stride < 0 ? data + (rows - 1) * pitch : data;
-        for (int y = 0; y < size.height(); ++y)
-            std::memcpy(image.scanLine(y), top + y * qint64(stride), size.width() * 4);
+        // MFVideoFormat_RGB32 is BGRX. Qt RGB32 requires 0xffRRGGBB, and the
+        // expanded Windows caption composites the actual high byte as alpha.
+        for (int y = 0; y < size.height(); ++y) {
+            const auto *src = top + y * qint64(stride);
+            auto *dst = reinterpret_cast<QRgb *>(image.scanLine(y));
+            for (int x = 0; x < size.width(); ++x)
+                dst[x] = qFromUnaligned<QRgb>(src + 4 * x) | 0xff000000u;
+        }
     } else {
         image = {};
     }

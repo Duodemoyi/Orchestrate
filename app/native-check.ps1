@@ -26,12 +26,11 @@ try {
     }
     Invoke-NativeCheck 'configurable-tools-test/ConfigurableToolsTest' @('multiChoiceRequiresExplicitValidTargets', 'multiChoiceDefaultsAndSnapshotRefresh')
     Invoke-NativeCheck 'automation-contract-test/AutomationContractTest' @('controlDuringBackgroundDoesNotReplaceRun')
-    Invoke-NativeCheck 'heading-text-test/HeadingTextTest' @('nativeCaptionRepaint')
-    Invoke-NativeCheck 'heading-text-test/HeadingTextTest' @('themedTaskNotifications', 'notificationOpensItsOwnTool')
+    Invoke-NativeCheck 'heading-text-test/HeadingTextTest' @('nativeCaptionRepaint', 'themedTaskNotifications', 'notificationOpensItsOwnTool')
     Invoke-NativeCheck 'home-page-test/HomePageTest' @('optionalFirstRun', 'backupAndRestoreDialogs')
     Invoke-NativeCheck 'record-pages-test/RecordPagesTest' @('namedPagesAndUndo', 'compactLayoutAndKeyboard', 'failedPageWriteRollsBackWholeRecord')
-    Invoke-NativeCheck 'startup-splash-test/StartupSplashTest' @('singlePassGifKeepsOriginalDelays',
-        'playerFallbackCancellationAndReuse', 'mp4TakesPriorityAndKeepsTopRowOrientation', 'mp4DurationAndFrameBoundary',
+    # CTest already covers decoder limits, frame order and cancellation.
+    Invoke-NativeCheck 'startup-splash-test/StartupSplashTest' @('builtInIntro', 'longTextFitsAnimatedAndStaticFinalBounds',
         'mediaRespectsMotionSkipAndReminder', 'installedAnimationKeepsColdStartAndReplaySeparate',
         'coordinatorConsumesFirstFrameSkip',
         'coldStartKeepsTheHomeFrame', 'hiddenDuringStartupConfirmsHomeOnlyOnRestore',

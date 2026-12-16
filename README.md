@@ -6,7 +6,7 @@
 
 将下载的 ZIP 包完整解压到可写目录，运行 `Orchestrate.exe`。从其他发布渠道迁入前，请先[备份数据](docs/data-and-updates.md#更新与移动)。
 
-> **v1.4.0 更新**　项目记录支持[命名分页](docs/data-and-updates.md#编辑记录)，主题可提供最长 15 秒的[动态开场](docs/data-and-updates.md#应用图标与开场动画)。旧记录的正文和摘要会迁移到独立页面，升级前请[完整备份](docs/data-and-updates.md#完整备份与恢复)。
+> **v1.4.1 更新**　两套内置风格换上了 4 秒的[星盘开场](docs/data-and-updates.md#主页与开场)。从 v1.4.0 升级无需迁移数据。从更早版本升级时，旧记录的正文和摘要会迁移到[独立页面](docs/data-and-updates.md#编辑记录)，请先[完整备份](docs/data-and-updates.md#完整备份与恢复)。
 
 ## 从主页接着做昨天的事
 

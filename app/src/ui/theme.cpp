@@ -39,6 +39,7 @@ static void initializeUiResources()
     static const bool initialized = [] {
         Q_INIT_RESOURCE(uitheme);
         Q_INIT_RESOURCE(resources);
+        Q_INIT_RESOURCE(intro);
         return true;
     }();
     Q_UNUSED(initialized);
@@ -272,6 +273,15 @@ void applyLaunchArtwork(QApplication &app)
     artwork.animationPath = active.splashAnimationPath;
     artwork.videoPath = active.splashVideoPath;
     artwork.fadeOnly = active.splashFade;
+    artwork.firstFramePath.clear();
+    artwork.stillFramePath.clear();
+    if (active.id == QStringLiteral("paper") || active.id == QStringLiteral("mist")) {
+        const QString stem = QStringLiteral(":/intro/") + active.id;
+        artwork.videoPath = stem + QStringLiteral(".mp4");
+        artwork.firstFramePath = stem + QStringLiteral("-start.png");
+        artwork.stillFramePath = stem + QStringLiteral("-still.png");
+        artwork.fadeOnly = true;
+    }
     QIcon icon;
     for (const int size : {16, 24, 32, 48, 64, 128, 256}) {
         const auto image = custom.isNull() ? themedEmblem(size, tint)

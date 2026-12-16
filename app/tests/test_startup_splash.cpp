@@ -43,6 +43,21 @@ QImage brand()
     return image;
 }
 
+#ifdef Q_OS_WIN
+// RGB32 accessors report opaque colors even when the actual high byte is
+// missing. The Windows compositor sees the bytes in the backing store.
+bool opaqueVideoFrame(const QImage &image)
+{
+    if (image.isNull() || image.format() != QImage::Format_RGB32) return false;
+    for (int y = 0; y < image.height(); ++y) {
+        const auto *row = reinterpret_cast<const QRgb *>(image.constScanLine(y));
+        for (int x = 0; x < image.width(); ++x)
+            if (qAlpha(row[x]) != 255) return false;
+    }
+    return true;
+}
+#endif
+
 bool resetPortableFixture()
 {
     const QDir executable(QCoreApplication::applicationDirPath());
@@ -108,6 +123,85 @@ private slots:
             return image.size() == QSize(2, 2);
         }));
         QCOMPARE(times, QList<int>({0, 10, 10, 190}));
+    }
+
+    void builtInIntro_data()
+    {
+        QTest::addColumn<QString>("id");
+        QTest::newRow("warm") << QStringLiteral("paper");
+        QTest::newRow("cool") << QStringLiteral("mist");
+    }
+
+    void builtInIntro()
+    {
+        QFETCH(QString, id);
+        const auto restore = qScopeGuard([] { UiTheme::apply(*qApp, "paper", "standard"); });
+        UiTheme::apply(*qApp, id, "standard");
+        const auto &art = UiTheme::launchArtwork();
+        QCOMPARE(art.videoPath, ":/intro/" + id + ".mp4");
+        QVERIFY(QFile::exists(art.videoPath));
+        const QImage first(art.firstFramePath), still(art.stillFramePath);
+        QCOMPARE(first.size(), QSize(800, 512));
+        QCOMPARE(still.size(), QSize(1600, 1024));
+        QWidget window;
+        window.resize(1180, 760);
+        window.show();
+        StartupSplash reduced(QStringLiteral("明天继续整理项目记录。"), art.emblem, &window);
+        reduced.show();
+        reduced.start(StartupSplash::timingFor(reduced.text()), false);
+        QVERIFY(reduced.isStatic() && !reduced.media_);
+        QCOMPARE(reduced.introFrame_, still);
+        TestSupport::capture(reduced, "intro-still-" + id);
+        reduced.closeForStartup();
+
+#ifdef Q_OS_WIN
+        StartupSplash splash({}, art.emblem, &window);
+        splash.show();
+        QSignalSpy reveal(&splash, &StartupSplash::revealWorkspaceRequested);
+        QSignalSpy finished(&splash, &StartupSplash::finishRequested);
+        QElapsedTimer clock;
+        clock.start();
+        splash.start(StartupSplash::timingFor({}), true);
+        QCOMPARE(splash.introFrame_, first);
+        QVERIFY(splash.media_);
+        QVERIFY(splash.animation_->state() != QAbstractAnimation::Running);
+        QSignalSpy frames(splash.media_, &SplashMedia::Player::frameChanged);
+        QSignalSpy done(splash.media_, &SplashMedia::Player::completed);
+        QTRY_VERIFY_WITH_TIMEOUT(frames.size() > 0, 1200);
+        const QImage opening = splash.media_->frame();
+        QVERIFY(opaqueVideoFrame(opening));
+        QTest::qWait(1150);
+        QVERIFY(splash.media_);
+        const QImage moving = splash.media_->frame();
+        QVERIFY(opaqueVideoFrame(moving));
+        QVERIFY(moving != opening);
+        TestSupport::capture(splash, "intro-playing-" + id);
+        QTRY_COMPARE_WITH_TIMEOUT(reveal.size(), 1, 5500);
+        QCOMPARE(done.size(), 1);
+        QVERIFY(clock.elapsed() >= 3950);
+        QCOMPARE(splash.media_->frame().size(), still.size());
+        QVERIFY(opaqueVideoFrame(splash.media_->frame()));
+        QVERIFY(splash.media_->frame() != moving);
+        QVERIFY(splash.media_->frame().pixelColor(800, 401).blue()
+                > splash.media_->frame().pixelColor(800, 401).red());
+        QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 1000);
+        splash.closeForStartup();
+#endif
+    }
+
+    void builtInDecodeFallback()
+    {
+        UiTheme::apply(*qApp, "mist", "standard");
+        const auto restore = qScopeGuard([] { UiTheme::apply(*qApp, "paper", "standard"); });
+        StartupSplash splash(QStringLiteral("继续昨天的工作"), brand());
+        splash.resize(680, 520);
+        splash.start(StartupSplash::timingFor(splash.text()), true);
+        QVERIFY(splash.media_);
+        splash.useStaticArtwork();
+        QVERIFY(!splash.media_ && splash.isStatic());
+        QCOMPARE(splash.introFrame_, QImage(UiTheme::launchArtwork().stillFramePath));
+        QVERIFY(splash.finishTimer_->isActive());
+        splash.closeForStartup();
     }
 
     void playerFallbackCancellationAndReuse()
@@ -200,6 +294,8 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 2000);
         QCOMPARE(failed.size(), 0);
         QCOMPARE(first.size(), QSize(64, 48));
+        QVERIFY(opaqueVideoFrame(first));
+        QVERIFY(opaqueVideoFrame(player.frame()));
         QVERIFY(first.pixelColor(10, 5).red() > 220);
         QVERIFY(first.pixelColor(10, 42).blue() > 220);
         QVERIFY(player.frame().pixelColor(10, 5).green() > 220);
@@ -402,6 +498,7 @@ private slots:
 
     void longTextFitsAnimatedAndStaticFinalBounds()
     {
+        UiTheme::apply(*qApp, "paper", "standard");
         const QString multiline = QStringList{QStringLiteral("甲").repeated(74),
             QStringLiteral("乙").repeated(74), QStringLiteral("丙").repeated(74),
             QStringLiteral("丁").repeated(75)}.join(QLatin1Char('\n'));
@@ -423,7 +520,17 @@ private slots:
                     } else {
                         QVERIFY(splash.isStatic());
                     }
-                    QCOMPARE(splash.finishTimer_->interval(), timing.totalMs);
+                    if (animated) {
+                        QVERIFY(splash.media_);
+                        QVERIFY(splash.finishTimer_->interval() > SplashMedia::DurationLimitMs);
+                    } else {
+                        QCOMPARE(splash.finishTimer_->interval(), timing.totalMs);
+                    }
+                    const QRect film = splash.introRect(splash.introFrame_.size());
+                    QVERIFY(splash.rect().contains(film));
+                    QVERIFY(film.top() + qCeil(800.0 * film.height() / 1024) < splash.noteTop());
+                    if (!animated && text == multiline && size == QSize(680, 520))
+                        TestSupport::capture(splash, "intro-long-note");
                     const QRectF canvas(QPointF(0, 0), QSizeF(splash.size()));
                     QVERIFY2(canvas.contains(QRectF(splash.brandRect())),
                              qPrintable(QStringLiteral("brand x=%1 y=%2 side=%3 canvas=%4x%5")
@@ -465,6 +572,15 @@ private slots:
 
     void naturalAnimationCompletionUsesOneIdempotentExit()
     {
+        // A third-party skin without media still uses its requested text reveal.
+        const auto theme = TestSkinFixture::theme();
+        UiTheme::setInstalledThemes({theme});
+        UiTheme::apply(*qApp, theme.id, "standard");
+        const auto restore = qScopeGuard([] {
+            UiTheme::setInstalledThemes({});
+            UiTheme::apply(*qApp, "paper", "standard");
+        });
+        QVERIFY(UiTheme::launchArtwork().videoPath.isEmpty());
         StartupSplash splash(QStringLiteral("自然完成"), brand());
         QSignalSpy finished(&splash, &StartupSplash::finishRequested);
         splash.show();
@@ -619,7 +735,7 @@ private slots:
         QCOMPARE(homeVisible.count(), 0);
         const QRect frame = window.frameGeometry();
         TestSupport::capture(window, "cold-start");
-        QTRY_COMPARE_WITH_TIMEOUT(homeVisible.count(), 1, 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(homeVisible.count(), 1, 5500);
         QTRY_VERIFY(splash.isNull());
         TestSupport::capture(window, "cold-home");
         QCOMPARE(window.effectiveWinId(), handle);
@@ -777,7 +893,8 @@ private slots:
         auto *library = window.findChild<SkinLibrary *>();
         QVERIFY(library && library->removeTheme(TestSkinFixture::Id));
         QCOMPARE(UiTheme::paletteId(), QStringLiteral("paper"));
-        QVERIFY(!art.fadeOnly && art.backdrop.isNull());
+        QVERIFY(art.fadeOnly && art.backdrop.isNull());
+        QCOMPARE(art.videoPath, QStringLiteral(":/intro/paper.mp4"));
         QCOMPARE(art.emblem, brand());
     }
 
