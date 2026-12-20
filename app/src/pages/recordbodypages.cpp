@@ -1,18 +1,22 @@
 #include "recordbodypages.h"
+#include "markdowntransferdialog.h"
 #include "ui/editorheader.h"
 #include "ui/theme.h"
 #include "widgets/headingtextedit.h"
 #include "widgets/persistenttextzoom.h"
 
+#include <QApplication>
 #include <QDialogButtonBox>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QPushButton>
 #include <QShortcut>
 #include <QStackedWidget>
+#include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <utility>
@@ -52,7 +56,7 @@ RecordBodyPages::RecordBodyPages(AppDatabase *database, RecordImageStore *images
     : QWidget(parent), database_(database), images_(images), stack_(new QStackedWidget(this)),
       empty_(new QWidget(stack_)), firstName_(new QLineEdit(empty_)),
       nameError_(new QLabel(QStringLiteral("请先填写页名"), empty_)), path_(new QWidget(header)),
-      name_(new PageNameButton(path_))
+      name_(new PageNameButton(path_)), scrollTimer_(new QTimer(this)), dropLine_(new QWidget(header))
 {
     auto *layout = new QVBoxLayout(this);
     UiTheme::setLayoutMetrics(layout, {12, 12, 12, 12}, 0);
@@ -122,6 +126,16 @@ RecordBodyPages::RecordBodyPages(AppDatabase *database, RecordImageStore *images
     more->setMenu(menu);
     menu->addAction(UiTheme::icon("pencil"), QStringLiteral("重命名"), this, [this] { editName(false); });
     menu->addAction(UiTheme::icon("trash"), QStringLiteral("删除此页"), this, &RecordBodyPages::deletePage);
+    auto *transfer = menu->addAction(QString(), this, [this] {
+        if (auto *editor = currentEditor())
+            MarkdownTransferDialog::runPage(this, *editor, pages_.at(current_).name);
+    });
+    transfer->setObjectName("pageMarkdownTransfer");
+    connect(menu, &QMenu::aboutToShow, this, [this, transfer] {
+        if (current_ < 0) return;
+        transfer->setText(pages_.at(current_).content.trimmed().isEmpty()
+            ? QStringLiteral("导入 Markdown 到此页…") : QStringLiteral("导出此页为 Markdown…"));
+    });
     menu->addSeparator();
     menu->addAction(UiTheme::icon("plus"), QStringLiteral("新建页"), this, [this] { editName(true); });
 
@@ -147,6 +161,15 @@ RecordBodyPages::RecordBodyPages(AppDatabase *database, RecordImageStore *images
     }
     next_ = button("recordNextPage");
     connect(next_, &QToolButton::clicked, this, &RecordBodyPages::nextPage);
+    dropLine_->setObjectName("pageDropLine");
+    dropLine_->setAttribute(Qt::WA_TransparentForMouseEvents);
+    dropLine_->hide();
+    scrollTimer_->setInterval(380);
+    connect(scrollTimer_, &QTimer::timeout, this, [this] {
+        dragFirst_ += scrollStep_;
+        updateNavigation();
+        dragTarget(dragPos_);
+    });
     auto shortcut = [this, parent](QKeySequence key, auto action) {
         auto *s = new QShortcut(key, parent);
         s->setContext(Qt::WidgetWithChildrenShortcut);
@@ -155,11 +178,14 @@ RecordBodyPages::RecordBodyPages(AppDatabase *database, RecordImageStore *images
     };
     shortcut(Qt::CTRL | Qt::Key_PageUp, [this] { selectPage(current_ - 1); });
     shortcut(Qt::CTRL | Qt::Key_PageDown, [this] { nextPage(); });
+    shortcut(Qt::CTRL | Qt::SHIFT | Qt::Key_PageUp, [this] { movePage(current_, current_ - 1); });
+    shortcut(Qt::CTRL | Qt::SHIFT | Qt::Key_PageDown, [this] { movePage(current_, current_ + 1); });
     shortcut(Qt::CTRL | Qt::SHIFT | Qt::Key_N, [this] { editName(true); });
 }
 
 void RecordBodyPages::load(const QList<AppDatabase::RecordPage> &pages)
 {
+    endDrag();
     // Destruction may move focus and commit input into another editor.
     const auto previous = std::exchange(opened_, {});
     qDeleteAll(previous);
@@ -313,7 +339,7 @@ void RecordBodyPages::updateNavigation()
     previous_->setVisible(count > 0);
     next_->setVisible(count > 0);
     const int visible = qMin(count, width() < 620 ? 2 : 4);
-    const int first = qBound(0, current_ - (visible - 1) / 2, count - visible);
+    const int first = qBound(0, dragFrom_ >= 0 ? dragFirst_ : current_ - (visible - 1) / 2, count - visible);
     for (int i = 0; i < numbers_.size(); ++i) {
         auto *b = numbers_.at(i);
         b->setVisible(i < visible);
@@ -322,7 +348,9 @@ void RecordBodyPages::updateNavigation()
         b->setText(QString::number(page + 1));
         b->setFixedWidth(qMax(32, b->fontMetrics().horizontalAdvance(b->text()) + 12));
         b->setProperty("page", page);
-        b->setToolTip(QStringLiteral("<qt>%1</qt>").arg(pages_.at(page).name.toHtmlEscaped()));
+        b->setToolTip(QStringLiteral("<qt>%1<br>拖动页码调整顺序，停在箭头上可滚动<br>"
+                                     "Ctrl+Shift+PageUp / PageDown 移动当前页</qt>")
+                          .arg(pages_.at(page).name.toHtmlEscaped()));
         b->setAccessibleName(QStringLiteral("第 %1 页，%2").arg(page + 1).arg(pages_.at(page).name));
         b->setChecked(page == current_);
     }
@@ -339,11 +367,116 @@ void RecordBodyPages::updateNavigation()
 void RecordBodyPages::resizeEvent(QResizeEvent *event)
 {
     QWidget::resizeEvent(event);
+    endDrag();
     updateNavigation();
+}
+
+void RecordBodyPages::movePage(int from, int to)
+{
+    if (pressed_ || from < 0 || from >= pages_.size() || to < 0 || to >= pages_.size() || from == to) return;
+    // Keep the same document, selection and undo history visible, even if a different page crosses it.
+    auto *editor = currentEditor();
+    pages_.move(from, to);
+    opened_.move(from, to);
+    current_ = int(opened_.indexOf(editor));
+    updateNavigation();
+    emit changed();
+}
+
+int RecordBodyPages::dragTarget(const QPoint &global)
+{
+    QToolButton *target = nullptr;
+    const auto over = [&global](QToolButton *button) {
+        return !button->isHidden() && button->rect().adjusted(-1, -4, 1, 4).contains(button->mapFromGlobal(global));
+    };
+    int step = 0;
+    if (over(previous_)) {
+        target = numbers_.first();
+        if (dragFirst_ > 0) step = -1;
+    } else if (over(next_)) {
+        for (auto *b : numbers_) if (!b->isHidden()) target = b;
+        if (target && target->property("page").toInt() + 1 < pages_.size()) step = 1;
+    } else {
+        for (auto *b : numbers_) if (over(b)) { target = b; break; }
+    }
+    if (step != scrollStep_) {
+        scrollStep_ = step;
+        if (step) scrollTimer_->start();
+        else scrollTimer_->stop();
+    }
+    const int to = target ? target->property("page").toInt() : -1;
+    if (to < 0 || to == dragFrom_) {
+        dropLine_->hide();
+        return -1;
+    }
+    const QRect slot = target->geometry();
+    dropLine_->setGeometry(to < dragFrom_ ? slot.left() - 2 : slot.right() + 1, slot.top() + 4, 2, slot.height() - 8);
+    dropLine_->show();
+    dropLine_->raise();
+    return to;
+}
+
+void RecordBodyPages::endDrag()
+{
+    if (!pressed_) return;
+    auto *button = std::exchange(pressed_, nullptr);
+    button->setDown(false);
+    button->unsetCursor();
+    scrollTimer_->stop();
+    scrollStep_ = 0;
+    dropLine_->hide();
+    if (std::exchange(dragFrom_, -1) >= 0) updateNavigation();
 }
 
 bool RecordBodyPages::eventFilter(QObject *object, QEvent *event)
 {
+    if (event->type() == QEvent::MouseButtonPress && pages_.size() > 1) {
+        auto *button = qobject_cast<QToolButton *>(object);
+        auto *mouse = static_cast<QMouseEvent *>(event);
+        if (numbers_.contains(button) && mouse->button() == Qt::LeftButton) {
+            pressed_ = button;
+            pressPos_ = mouse->globalPosition().toPoint();
+            button->setFocus(Qt::MouseFocusReason);
+            button->setDown(true);
+            return true;
+        }
+    }
+    if (pressed_ && object == pressed_) {
+        if (event->type() == QEvent::MouseMove) {
+            auto *mouse = static_cast<QMouseEvent *>(event);
+            const auto pos = mouse->globalPosition().toPoint();
+            if (!(mouse->buttons() & Qt::LeftButton)) { endDrag(); return true; }
+            if (dragFrom_ < 0 && (pos - pressPos_).manhattanLength() >= QApplication::startDragDistance()) {
+                dragFrom_ = pressed_->property("page").toInt();
+                dragFirst_ = numbers_.first()->property("page").toInt();
+                pressed_->setDown(false);
+                pressed_->setCursor(Qt::ClosedHandCursor);
+            }
+            if (dragFrom_ >= 0) {
+                dragPos_ = pos;
+                dragTarget(dragPos_);
+            }
+            return true;
+        }
+        if (event->type() == QEvent::MouseButtonRelease) {
+            auto *mouse = static_cast<QMouseEvent *>(event);
+            if (mouse->button() != Qt::LeftButton) return true;
+            const auto pos = mouse->globalPosition().toPoint();
+            const int from = dragFrom_;
+            const int to = from >= 0 ? dragTarget(pos) : pressed_->property("page").toInt();
+            const bool click = from < 0 && pressed_->rect().contains(pressed_->mapFromGlobal(pos));
+            endDrag();
+            if (click) selectPage(to);
+            else movePage(from, to);
+            return true;
+        }
+        if (event->type() == QEvent::KeyPress && static_cast<QKeyEvent *>(event)->key() == Qt::Key_Escape) {
+            endDrag();
+            return true;
+        }
+        if (event->type() == QEvent::WindowDeactivate || event->type() == QEvent::Hide
+            || event->type() == QEvent::UngrabMouse || event->type() == QEvent::FocusOut) endDrag();
+    }
     if (event->type() == QEvent::KeyPress) {
         auto *key = static_cast<QKeyEvent *>(event);
         if (key->modifiers() == Qt::NoModifier) {

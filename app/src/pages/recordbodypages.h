@@ -8,6 +8,7 @@ class HeadingTextEdit;
 class QLabel;
 class QLineEdit;
 class QStackedWidget;
+class QTimer;
 class QToolButton;
 class RecordImageStore;
 
@@ -35,6 +36,9 @@ private:
     void editName(bool creating);
     void deletePage();
     void updateNavigation();
+    void movePage(int from, int to);
+    int dragTarget(const QPoint &global);
+    void endDrag();
 
     AppDatabase *database_;
     RecordImageStore *images_;
@@ -51,4 +55,12 @@ private:
     QToolButton *previous_;
     QToolButton *next_;
     QList<QToolButton *> numbers_;
+    QToolButton *pressed_ = nullptr;
+    QPoint pressPos_;
+    QPoint dragPos_;
+    int dragFrom_ = -1;
+    int dragFirst_ = 0;
+    int scrollStep_ = 0;
+    QTimer *scrollTimer_;
+    QWidget *dropLine_;
 };

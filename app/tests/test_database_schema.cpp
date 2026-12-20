@@ -440,14 +440,33 @@ int main(int argc, char **argv)
             QStringLiteral("Original schema 13 snapshot is not usable for rollback"));
         output << "PASS schema 13 page migration, snapshot and reopen" << Qt::endl;
 
-        sql(path, {QStringLiteral("PRAGMA user_version = 15")});
+        sql(path, {QStringLiteral("ALTER TABLE project_work_records DROP COLUMN file_kind"),
+                   QStringLiteral("PRAGMA user_version = 14")});
+        {
+            AppDatabase database;
+            require(database.open(&error), error);
+            const auto files = database.workRecords(1, &error);
+            require(files.size() == 3 && files.first().kind == AppDatabase::FileKind::Record,
+                    QStringLiteral("Schema 14 files should start as records"));
+            require(database.setWorkRecordKind(101, AppDatabase::FileKind::Note, &error), error);
+        }
+        const auto beforeKinds = backups.entryList({"schema-14-*.sqlite3"}, QDir::Files);
+        require(beforeKinds.size() == 1 && scalar(backups.filePath(beforeKinds.first()), "PRAGMA user_version") == 14
+            && scalar(backups.filePath(beforeKinds.first()), "SELECT count(*) FROM pragma_table_info('project_work_records') WHERE name='file_kind'") == 0
+            && scalar(backups.filePath(beforeKinds.first()), "SELECT count(*) FROM project_record_pages WHERE record_id=101") == 2,
+            QStringLiteral("Original schema 14 snapshot is not usable for rollback"));
+        require(scalar(path, "SELECT count(*) FROM project_work_records WHERE file_kind=1 AND id=101") == 1,
+                QStringLiteral("File kind not saved"));
+        output << "PASS schema 14 file kind and rollback snapshot" << Qt::endl;
+
+        sql(path, {QStringLiteral("PRAGMA user_version = 16")});
         {
             AppDatabase database;
             error.clear();
             require(!database.open(&error) && !error.isEmpty(), QStringLiteral("Future schema must be rejected"));
         }
-        require(scalar(path, QStringLiteral("PRAGMA user_version")) == 15, QStringLiteral("Future schema was modified"));
-        output << "PASS future schema 15 rejection" << Qt::endl;
+        require(scalar(path, QStringLiteral("PRAGMA user_version")) == 16, QStringLiteral("Future schema was modified"));
+        output << "PASS future schema 16 rejection" << Qt::endl;
 
         require(QFile::remove(path), QStringLiteral("Cannot reset database"));
         sql(path, {QStringLiteral("CREATE TABLE project_work_records (id INTEGER PRIMARY KEY)"), QStringLiteral("PRAGMA user_version = 0")});

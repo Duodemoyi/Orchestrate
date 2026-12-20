@@ -24,7 +24,7 @@ bool writeRecord(const QString &connection, QString *error, Write write)
     } else if (query.lastError().isValid()) {
         setError(error, query);
     } else if (error) {
-        *error = QStringLiteral("协作记录不存在，请重新打开项目。");
+        *error = QStringLiteral("项目文件不存在，请重新打开项目。");
     }
     boundary.exec("ROLLBACK TO record_write");
     boundary.exec("RELEASE record_write");
@@ -234,7 +234,19 @@ bool ProjectRepository::setWorkRecordFolder(int id, int folderId, QString *error
     query.addBindValue(folderId > 0 ? QVariant(folderId) : QVariant());
     query.addBindValue(id);
     if (!query.exec()) { setError(errorMessage, query); return false; }
-    return query.numRowsAffected() == 1 || fail(errorMessage, QStringLiteral("协作记录不存在，请重新打开项目。"));
+    return query.numRowsAffected() == 1 || fail(errorMessage, QStringLiteral("项目文件不存在，请重新打开项目。"));
+}
+
+bool ProjectRepository::setWorkRecordKind(int id, AppDatabase::FileKind kind, QString *errorMessage)
+{
+    if (!isOpen()) return fail(errorMessage, QStringLiteral("数据库尚未打开。"));
+    // Like a folder move, this must not touch a file's open editor or overwrite its pages.
+    QSqlQuery query(QSqlDatabase::database(connectionName_));
+    query.prepare("UPDATE project_work_records SET file_kind=? WHERE id=?");
+    query.addBindValue(static_cast<int>(kind));
+    query.addBindValue(id);
+    if (!query.exec()) { setError(errorMessage, query); return false; }
+    return query.numRowsAffected() == 1 || fail(errorMessage, QStringLiteral("项目文件不存在，请重新打开项目。"));
 }
 
 QList<AppDatabase::WorkRecord> ProjectRepository::workRecords(int projectId, QString *errorMessage) const
@@ -245,7 +257,7 @@ QList<AppDatabase::WorkRecord> ProjectRepository::workRecords(int projectId, QSt
     }
     QSqlQuery query(QSqlDatabase::database(connectionName_));
     query.prepare(QStringLiteral(
-        "SELECT r.id, r.project_id, r.created_at, r.updated_at, r.title, r.folder_id, p.name, p.content "
+        "SELECT r.id, r.project_id, r.created_at, r.updated_at, r.title, r.folder_id, p.name, p.content, r.file_kind "
         "FROM project_work_records r LEFT JOIN project_record_pages p ON p.record_id=r.id "
         "WHERE r.project_id=? ORDER BY r.created_at DESC, r.id DESC, p.position"));
     query.addBindValue(projectId);
@@ -263,6 +275,7 @@ QList<AppDatabase::WorkRecord> ProjectRepository::workRecords(int projectId, QSt
             record.updatedAt = QDateTime::fromString(query.value(3).toString(), Qt::ISODateWithMs);
             record.title = query.value(4).toString();
             record.folderId = query.value(5).toInt();
+            record.kind = static_cast<AppDatabase::FileKind>(query.value(8).toInt());
             result.append(record);
         }
         if (!query.isNull(6))
@@ -299,7 +312,7 @@ bool ProjectRepository::addWorkRecord(int projectId, const QString &title, const
 bool ProjectRepository::saveWorkRecord(WorkRecord *record, QString *errorMessage)
 {
     if (!isOpen()) return fail(errorMessage, QStringLiteral("数据库尚未打开。"));
-    if (!record) return fail(errorMessage, QStringLiteral("协作记录无效。"));
+    if (!record) return fail(errorMessage, QStringLiteral("项目文件无效。"));
     for (const auto &page : std::as_const(record->pages))
         if (page.name.trimmed().isEmpty()) return fail(errorMessage, QStringLiteral("请填写页名。"));
     const QString timestamp = nowIso();
@@ -307,13 +320,14 @@ bool ProjectRepository::saveWorkRecord(WorkRecord *record, QString *errorMessage
     int id = record->id;
     const bool ok = writeRecord(connectionName_, errorMessage, [&](QSqlQuery &query) {
         if (creating) {
-            query.prepare("INSERT INTO project_work_records(project_id,title,content,created_at,updated_at,folder_id) "
-                          "VALUES(?,?,'',?,?,?)");
+            query.prepare("INSERT INTO project_work_records(project_id,title,content,created_at,updated_at,folder_id,file_kind) "
+                          "VALUES(?,?,'',?,?,?,?)");
             query.addBindValue(record->projectId);
             query.addBindValue(text(record->title));
             query.addBindValue(timestamp);
             query.addBindValue(timestamp);
             query.addBindValue(record->folderId > 0 ? QVariant(record->folderId) : QVariant());
+            query.addBindValue(static_cast<int>(record->kind));
             if (!query.exec()) return false;
             id = query.lastInsertId().toInt();
         } else {

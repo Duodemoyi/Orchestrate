@@ -45,6 +45,7 @@ private slots:
         AppDatabase::WorkRecord record;
         record.pages = {{"notes", "first\nline"}, {QStringLiteral("空页"), {}}, {"third", "last"}};
         record.title = "backup record";
+        record.kind = AppDatabase::FileKind::Note;
         QVERIFY(db.createProjectWithRecord("backup project", &record, &error));
         const int sampleId = record.projectId;
         QVERIFY(root.mkpath("data"));
@@ -178,7 +179,7 @@ private slots:
             return q.exec("SELECT value FROM app_settings WHERE key='test.name'") && q.next()
                 && q.value(0).toString() == "snapshot"
                 && q.exec("SELECT name,content FROM project_record_pages WHERE record_id IN "
-                          "(SELECT id FROM project_work_records WHERE title='backup record') ORDER BY record_id DESC, position")
+                          "(SELECT id FROM project_work_records WHERE title='backup record' AND file_kind=1) ORDER BY record_id DESC, position")
                 && q.next() && q.value(0) == "notes" && q.value(1) == "first\nline"
                 && q.next() && q.value(0) == QStringLiteral("空页") && q.value(1).toString().isEmpty()
                 && q.next() && q.value(0) == "third" && q.value(1) == "last";

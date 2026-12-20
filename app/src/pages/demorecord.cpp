@@ -51,7 +51,7 @@ bool DemoRecord::importRecord(AppDatabase &database, AppDatabase::WorkRecord *re
     QString readError;
     const auto projects = database.projects(&readError);
     if (!projects.isEmpty() || !readError.isEmpty()) {
-        *error = readError.isEmpty() ? QStringLiteral("已有项目，未重复创建演示记录。") : readError;
+        *error = readError.isEmpty() ? QStringLiteral("已有项目，未重复创建演示笔记。") : readError;
         return false;
     }
     const auto dir = QFileInfo(database.databasePath()).dir().filePath("record-images");
@@ -60,6 +60,7 @@ bool DemoRecord::importRecord(AppDatabase &database, AppDatabase::WorkRecord *re
     if (id.isEmpty()) return false;
     const bool fresh = store.hasPending();
     if (!store.commitReferenced({id}, error)) return false;
+    record->kind = AppDatabase::FileKind::Note;
     record->title = QStringLiteral("把向量逆时针旋转 90°");
     const QString tips = QStringLiteral("从一张图看懂旋转为什么保持长度。试试选中图片拖动边角，或选中结论调整文字颜色。");
     const QString body = QStringLiteral(

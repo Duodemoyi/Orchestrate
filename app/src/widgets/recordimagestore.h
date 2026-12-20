@@ -17,7 +17,21 @@ class RecordImageStore final : public QObject
 {
     Q_OBJECT
 
+    struct PendingAsset {
+        QByteArray bytes;
+        QImage image;
+        QSize size;
+    };
+
 public:
+    // Implicitly shared values can cross worker threads without sharing a live store.
+    class Snapshot {
+        friend class RecordImageStore;
+        QHash<QString, PendingAsset> pending;
+    };
+    Snapshot snapshot() const { Snapshot s; s.pending = pending_; return s; }
+    void include(const Snapshot &s) { pending_.insert(s.pending); }
+
     static constexpr qint64 MaximumBytes = 16 * 1024 * 1024;
     static constexpr qint64 MaximumPixels = 32000000;
     static constexpr int MaximumAxis = 16384;
@@ -51,12 +65,6 @@ public:
     static int pruneUnreferenced(const QString &directory, const QSet<QString> &referencedIds);
 
 private:
-    struct PendingAsset {
-        QByteArray bytes;
-        QImage image;
-        QSize size;
-    };
-
     QString stageEncoded(const QByteArray &bytes, const QString &extension, const QImage &decoded, QString *error);
     QString filePathForId(const QString &id) const;
     bool safeLocalFile(const QString &path) const;

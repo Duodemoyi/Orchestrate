@@ -11,19 +11,18 @@
 
 EditorHeader::EditorHeader(QWidget *title, const QString &icon, const QString &statusName, QWidget *parent)
     : QFrame(parent), path_(new QHBoxLayout), actions_(new QHBoxLayout),
-      status_(new QToolButton(this)), clear_(new QTimer(this))
+      type_(new QToolButton(this)), status_(new QToolButton(this)), clear_(new QTimer(this))
 {
     setObjectName("contentHeader");
     auto *row = new QHBoxLayout(this);
     UiTheme::setLayoutMetrics(row, {16, 8, 14, 8}, 4);
-    auto *type = new QToolButton(this);
-    type->setIcon(UiTheme::accentIcon(icon));
-    type->setIconSize({20, 20});
-    type->setFixedSize(24, 30);
-    type->setFocusPolicy(Qt::NoFocus);
-    type->setAttribute(Qt::WA_TransparentForMouseEvents);
-    UiTheme::setRole(type, "quiet");
-    row->addWidget(type);
+    type_->setIcon(UiTheme::accentIcon(icon));
+    type_->setIconSize({20, 20});
+    type_->setFixedSize(24, 30);
+    type_->setFocusPolicy(Qt::NoFocus);
+    type_->setAttribute(Qt::WA_TransparentForMouseEvents);
+    UiTheme::setRole(type_, "quiet");
+    row->addWidget(type_);
     title->setMinimumWidth(64);
     title->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     row->addWidget(title);
@@ -81,6 +80,12 @@ EditorHeader::EditorHeader(QWidget *title, const QString &icon, const QString &s
     UiTheme::setRole(close, "quiet");
     connect(close, &QPushButton::clicked, this, &EditorHeader::closeRequested);
     row->addWidget(close);
+}
+
+void EditorHeader::setTypeIcon(const QIcon &icon, const QString &name)
+{
+    type_->setIcon(icon);
+    type_->setAccessibleName(name);
 }
 
 void EditorHeader::indicate(const QString &symbol, const QString &hint, const char *role)

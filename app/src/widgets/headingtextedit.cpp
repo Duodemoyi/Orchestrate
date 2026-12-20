@@ -113,6 +113,20 @@ void HeadingTextEdit::setPlainText(const QString &text)
     if (preview_->isVisible() || isPreviewMode()) preview_->refresh();
     preview_->verticalScrollBar()->setValue(0);
 }
+void HeadingTextEdit::replaceAsEdit(const QString &text)
+{
+    auto cursor = source_->textCursor();
+    cursor.beginEditBlock();
+    cursor.select(QTextCursor::Document);
+    cursor.insertText(text);
+    cursor.endEditBlock();
+    cursor.movePosition(QTextCursor::Start);
+    source_->setTextCursor(cursor);
+    preview_->syncSource();
+    preview_->resetCursorActivation();
+    preview_->verticalScrollBar()->setValue(0);
+}
+
 QString HeadingTextEdit::toPlainText() const { return source_->toPlainText(); }
 void HeadingTextEdit::setPlaceholderText(const QString &text) { source_->setPlaceholderText(text); preview_->setPlaceholderText(text); }
 void HeadingTextEdit::clear() { setPlainText({}); setPreviewMode(false); }

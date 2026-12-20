@@ -142,7 +142,8 @@ bool AppDatabase::open(QString *errorMessage)
     }
     if (version == CurrentSchemaVersion) {
         QSqlQuery pages(database);
-        if (!pages.exec("SELECT record_id,position,name,content FROM project_record_pages LIMIT 0")) {
+        if (!pages.exec("SELECT p.record_id,p.position,p.name,p.content,r.file_kind "
+                        "FROM project_record_pages p JOIN project_work_records r ON r.id=p.record_id LIMIT 0")) {
             setError(errorMessage, pages);
             database.close();
             return false;
@@ -353,6 +354,12 @@ bool AppDatabase::open(QString *errorMessage)
             && pages.exec(QStringLiteral(
                 "UPDATE project_work_records SET content='',summary='' WHERE content<>'' OR summary<>''"));
         if (!migrated) setError(errorMessage, pages);
+    }
+    if (migrated && version < 15 && !database.record("project_work_records").contains("file_kind")) {
+        QSqlQuery kind(database);
+        migrated = kind.exec("ALTER TABLE project_work_records ADD COLUMN file_kind "
+                             "INTEGER NOT NULL DEFAULT 0 CHECK(file_kind IN (0,1))");
+        if (!migrated) setError(errorMessage, kind);
     }
     if (migrated) migrated = ensureWorkspaceSchema(database, errorMessage);
     if (migrated) migrated = ensureClipboardFingerprintIndex(database, errorMessage);
@@ -645,6 +652,11 @@ bool AppDatabase::deleteRecordFolder(int id, QString *errorMessage)
 bool AppDatabase::setWorkRecordFolder(int id, int folderId, QString *errorMessage)
 {
     return ProjectRepository(connectionName_).setWorkRecordFolder(id, folderId, errorMessage);
+}
+
+bool AppDatabase::setWorkRecordKind(int id, FileKind kind, QString *errorMessage)
+{
+    return ProjectRepository(connectionName_).setWorkRecordKind(id, kind, errorMessage);
 }
 
 QList<AppDatabase::WorkRecord> AppDatabase::workRecords(int projectId, QString *errorMessage) const

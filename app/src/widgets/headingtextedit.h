@@ -18,6 +18,7 @@ class HeadingTextEdit final : public QWidget
 public:
     explicit HeadingTextEdit(QWidget *parent = nullptr);
     void setPlainText(const QString &text);
+    void replaceAsEdit(const QString &text);
     QString toPlainText() const;
     void setPlaceholderText(const QString &text);
     void clear();

@@ -640,7 +640,8 @@ static QIcon loadIcon(const QString &name, bool accentWhenChecked)
     initializeUiResources();
     auto role = Role::Icon;
     auto path = uiIconSource(name);
-    if (name == QStringLiteral("project-active")) role = Role::Accent;
+    if (name == QStringLiteral("project-active") || name == QStringLiteral("record-clock")) role = Role::Accent;
+    else if (name == QStringLiteral("note-book")) role = Role::GraphTertiary;
     else if (name == QStringLiteral("theme-library")) role = Role::PrimaryText;
     else if (name == QStringLiteral("project-complete")) role = Role::Success;
     else if (name == QStringLiteral("saved")) {

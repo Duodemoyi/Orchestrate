@@ -26,7 +26,8 @@ $ctest = Read-BuildSetting 'CMAKE_CTEST_COMMAND'
 & $cmake --build $BuildDir --parallel $Parallel
 if ($LASTEXITCODE -ne 0) { throw "Build failed ($LASTEXITCODE)." }
 
-$suites = @('--test-dir', $BuildDir, '--output-on-failure', '--no-tests=error')
+$suites = @('--test-dir', $BuildDir, '--output-on-failure', '--no-tests=error',
+            '--parallel', [Math]::Min($Parallel, 3))
 if ($Filter) { $suites += @('-R', $Filter) }
 if ($Mode -eq 'stress') { $suites += @('-L', '^stress$') }
 $prefix = if ($Filter) { 'focused' } else { 'ctest' }

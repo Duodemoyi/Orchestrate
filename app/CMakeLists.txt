@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(Orchestrate VERSION 1.5.2 LANGUAGES CXX)
+project(Orchestrate VERSION 1.6.0 LANGUAGES CXX)
 
 option(ORCHESTRATE_DEV_BUILD "Use the development executable and display name" ON)
 if(ORCHESTRATE_DEV_BUILD)
@@ -28,6 +28,7 @@ endfunction()
 
 add_library(OrchestrateUi STATIC src/ui/theme.cpp src/ui/theme.h
     src/ui/editorheader.cpp src/ui/editorheader.h
+    src/ui/fileoperation.cpp src/ui/fileoperation.h
     src/ui/workspacebackground.cpp src/ui/workspacebackground.h
     src/ui/motion.cpp src/ui/motion.h
     src/ui/startupsplash.cpp src/ui/startupsplash.h
@@ -69,6 +70,7 @@ add_library(OrchestrateUpdate STATIC
     src/update/releaseinfo.cpp src/update/releaseinfo.h
     src/update/updatewidget.cpp src/update/updatewidget.h
     src/platform/instancelock.cpp src/platform/instancelock.h
+    src/platform/installdirguard.cpp src/platform/installdirguard.h
 )
 target_link_libraries(OrchestrateUpdate PUBLIC Qt6::Widgets Qt6::Network OrchestrateUi)
 target_include_directories(OrchestrateUpdate PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -167,6 +169,8 @@ add_library(OrchestrateApplication STATIC
     src/pages/demorecord.cpp src/pages/demorecord.h
     src/pages/settingspage.cpp src/pages/settingspage.h
     src/pages/backupdialog.cpp src/pages/backupdialog.h
+    src/data/markdowntransfer.cpp src/data/markdowntransfer.h
+    src/pages/markdowntransferdialog.cpp src/pages/markdowntransferdialog.h
     src/pages/projectspage.cpp
     src/pages/projectspage.h
     src/pages/collaborationrecorddialog.cpp

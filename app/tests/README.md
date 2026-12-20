@@ -11,7 +11,7 @@
 
 默认按常规次数运行全部套件。`-Mode stress` 只运行带 `stress` 标签的四个套件。`-Mode all` 用于 CI 和发布，全部套件各运行一次，其中四项循环直接使用压力次数。`-Filter` 在所选范围内按套件名筛选，未匹配时失败。
 
-`-BuildDir` 可指定其他已配置目录。构建资源争用时可用 `-Parallel 1`。单独运行 CTest 时，在同一工具链环境执行 `ctest --test-dir app/build-qt --output-on-failure --no-tests=error`。
+`-BuildDir` 可指定其他已配置目录。默认并行构建，最多同时运行 3 个相互隔离的套件。涉及原生窗口、全局快捷键或共享环境的套件串行运行。需要串行构建和测试时用 `-Parallel 1`。单独运行 CTest 时，在同一工具链环境执行 `ctest --test-dir app/build-qt --output-on-failure --no-tests=error`。
 
 ## 按改动选择套件
 
@@ -19,15 +19,17 @@
 
 | 范围 | CTest 套件 | 重点 |
 | --- | --- | --- |
-| 数据 | `builtin_identity`、`database_migration`、`database_schema` | 旧库优先级、升级前快照、旧字段与身份保留、重开不重复迁移 |
-| 完整备份 | `workspace_backup` | 打开中的 WAL 数据库、图片和状态往返、非法路径、损坏与取消、版本不匹配、替换后重开失败回退、从损坏数据库恢复并重启到主页 |
+| 数据 | `builtin_identity`、`database_migration`、`database_schema` | 旧库优先级、升级前快照、旧字段与身份保留、旧文件默认类型与快照回退、重开不重复迁移 |
+| 完整备份 | `workspace_backup` | 打开中的 WAL 数据库、文件类型、图片和状态往返、非法路径、损坏与取消、版本不匹配、替换后重开失败回退、从损坏数据库恢复并重启到主页 |
 | 声明与配置 | `manifest_parser`、`configurable_tools`、`command_identity`、`adapter_example` | 三类目标、中文与空格路径、动态单选和多选过期、重读失败回滚、匿名命令匹配和提醒继承 |
 | 运行和内置工具 | `automation_contract`、`run_coordinator`、`builtin_acceptance`、`tool_copy` | 关闭时取消在途读取，处理控制命令、主动取消、部分成功、超时、错误归属和迟到回传，工具同步不覆盖状态 |
-| 编辑器 | `markdown_edit`、`math_preview`、`heading_text` | 公式 `A^\top A` 和未知命令回退、原文复制、图片清理与着色、真实保存后销毁重开、树折叠与无障碍节点映射 |
-| 记录分页 | `record_pages` | 零页与命名建页、末页新建、改名与确认删除、最小窗口与长页名、跨页草稿与撤销、写入失败整体回滚、重开 |
+| 编辑器 | `markdown_edit`、`math_preview`、`heading_text` | 公式 `A^\top A` 和未知命令回退、原文复制、图片清理与着色、真实保存后销毁重开、树折叠、记录与笔记类型切换及无障碍节点映射 |
+| 文件分页 | `record_pages` | 零页与命名建页、末页新建、改名与确认删除、最小窗口与长页名、拖动页码与取消、跨页草稿与撤销、写入失败整体回滚、重开 |
+| Markdown 文件 | `markdown_transfer` | 空页导入与撤销、非空页只导出当前草稿、相对插图与代码示例、批量导出顺序和重名、错误与取消 |
+| 便携目录 | `install_dir_guard` | 写入检查、保护目录、目标已存在、保留原件和中断清理 |
 | 导航和 Git | `workspace_navigation`、`git_history` | 草稿与撤销、分离收回、主题切换与写入失败、只读差异、分页和取消 |
 | 剪贴板 | `clipboard` | 去重和编辑保护、批量回滚、宽窄布局、超长单行、快捷浮窗及 OCR |
-| 主页与开场 | `home_page`、`startup_splash`、`startup_visibility` | 空状态可选导入与取消、剪贴板监听默认关闭、演示记录写入失败回退、最近访问、输入法预编辑、两套内置星盘的首帧、播放、静态回退和长提醒布局、GIF 时长与单轮播放、MP4 优先及回退、跳过与重播、旧更新器启动、主窗口位置与句柄保持、可见主页才确认启动 |
+| 主页与开场 | `home_page`、`startup_splash`、`startup_visibility` | 空状态可选导入与取消、剪贴板监听默认关闭、演示笔记写入失败回退、最近访问、输入法预编辑、两套内置星盘的首帧、播放、静态回退和长提醒布局、GIF 时长与单轮播放、MP4 优先及回退、跳过与重播、旧更新器启动、主窗口位置与句柄保持、可见主页才确认启动 |
 | 外观与系统 | `skin_library`、`theme_rendering`、`page_transition_native`、`autostart`、`global_shortcut` | 损坏素材、离线回退、浅深色实际绘制、原生动效、启动项和快捷键冲突 |
 | 版本及验包脚本 | `release_info`、`update_checker`、`verify_package`、`release_contract` | 离线版本历史、版本资产、下载地址、哈希和清单错误、启动确认。实际 ZIP 另按[打包与验收](../README.md#打包与验收)检查 |
 | 更新器 | `update_backup`、`portable_update`、`update_tasks`、`update_startup` | 备份、目录替换、任务恢复、进程交接和失败回滚 |
@@ -52,7 +54,7 @@
 
 ## 原生与可选检查
 
-在独立 Windows 桌面运行 [`./app/native-check.ps1`](../native-check.ps1)，串行补测标题栏重绘、弹窗、分页键盘操作、开场显示与焦点、托盘恢复等。等 CTest 结束后再运行，避免共用测试目录。解码边界和帧顺序由 CTest 检查。
+在独立 Windows 桌面运行 [`./app/native-check.ps1`](../native-check.ps1)，串行补测标题栏重绘、弹窗、页码拖动与键盘操作、单页 Markdown 菜单、开场显示与焦点、托盘恢复等。等 CTest 结束后再运行，避免共用测试目录。解码边界和帧顺序由 CTest 检查。
 
 `global_shortcut` 在独立 Windows 桌面用空闲组合键和 `WM_HOTKEY` 检查仅托盘启动、快捷浮窗、主窗销毁和尺寸恢复。用 Windows 系统命令最大化窗口，反复收起并重建窗口后，核对 Qt 与 Windows 的最大化状态，以及还原后的位置和大小。`clipboard` 通过离屏剪贴板检查无主窗时的监听、取用和识字结果。`workspace_navigation` 检查主页按需加载、快捷键收起 4 秒后的自动回收、打开编辑页时其他模块的释放与筛选恢复、草稿与撤销、后台进程完成和提醒跳转。
 
@@ -65,4 +67,4 @@
 - **发布**　`python app/tests/test_release.py` 使用模拟服务验证标签冲突、重复发布、断点续传、摘要错误与下载校验，不读凭据或写远端。
 - **联网**　可设置 `ORCHESTRATE_TEST_LIVE_SKINS=1` 运行 `ThemeRenderingTest atomGitThemes`。发布后用 `ReleaseInfoTest --live-check --expect-tag <标签>` 验证正式版接口。
 - **托盘开销**　在同一隔离环境对比预热后、打开多页、收起及显式关闭页面后的 CPU、私有内存、句柄和子进程。关注持续增长、隐藏后空转和进程残留，短时采样不能代替长期运行。
-- **升级与回退**　分别用新装和 schema 10、11、12、13 副本演练。检查迁移至 14、重启读回、快照、图片、工具状态和偏好。模拟新版启动失败和计划任务恢复失败，确认保留恢复材料。手动回退用配套程序和数据整套恢复。
+- **升级与回退**　分别用新装和 schema 10、11、12、13、14 副本演练。检查迁移至 15、重启读回、快照、图片、工具状态和偏好。模拟新版启动失败和计划任务恢复失败，确认保留恢复材料。手动回退用配套程序和数据整套恢复。

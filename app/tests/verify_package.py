@@ -237,6 +237,9 @@ def verify_database(database_path, schema):
             references = database.execute("PRAGMA foreign_key_list(project_record_pages)")
             assert any(row[2:5] == ("project_work_records", "record_id", "id") and row[6] == "CASCADE"
                        for row in references), "Missing record page deletion cascade"
+        if schema >= 15:
+            fields = {row[1]: row for row in database.execute("PRAGMA table_info(project_work_records)")}
+            assert "file_kind" in fields and fields["file_kind"][2:5] == ("INTEGER", 1, "0"), "Missing record type or unsafe default"
         schema11 = None
         if schema >= 11:
             command_columns = {row[1]: row for row in database.execute("PRAGMA table_info(tool_commands)")}

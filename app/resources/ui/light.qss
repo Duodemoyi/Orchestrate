@@ -98,6 +98,7 @@ QLabel#clipboardPreviewMeta { color: @muted@; font-size: 12px; }
 QPlainTextEdit#clipboardPreview { background: @surface@; border: 1px solid transparent; border-radius: 4px; padding: 2px 0; }
 QPlainTextEdit#clipboardPreview:focus { border-color: @focus@; }
 QTreeWidget#clipboardItems { font-size: @clipboardListSize@; }
+QTreeWidget#workRecordList { font-size: 11pt; }
 QPlainTextEdit#clipboardPreview, QPlainTextEdit#clipboardItemBody { font-size: 20pt; }
 QComboBox { background: @controlSurface@; color: @controlText@; padding-right: 28px; min-height: 20px; }
 QComboBox#appearancePalette { min-width: 7em; }
@@ -173,6 +174,7 @@ QFrame#contentHeader QToolButton:focus { border-color: @focus@; }
 QFrame#editorDivider { background: @border@; border: none; }
 QToolButton#recordPreviousPage:disabled { background: transparent; border-color: transparent; }
 QToolButton#recordPageNumber:checked { background: @selection@; color: @selectionText@; font-weight: 600; }
+QWidget#pageDropLine { background: @accent@; }
 QToolButton#recordPageMenu { color: @muted@; font-size: 17px; }
 QToolButton#recordPageMenu::menu-indicator { image: none; width: 0; }
 QToolButton#recordPageName { font-size: 15px; color: @recentActionText@; }

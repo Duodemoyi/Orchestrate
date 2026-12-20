@@ -31,6 +31,7 @@ public:
     // Removing a folder keeps its records at the project root.
     bool deleteRecordFolder(int id, QString *errorMessage = nullptr);
     bool setWorkRecordFolder(int id, int folderId, QString *errorMessage = nullptr);
+    bool setWorkRecordKind(int id, AppDatabase::FileKind kind, QString *errorMessage = nullptr);
     QList<WorkRecord> workRecords(int projectId, QString *errorMessage = nullptr) const;
     // Save all user-authored fields together; update identity/timestamps only on success.
     bool saveWorkRecord(WorkRecord *record, QString *errorMessage = nullptr);

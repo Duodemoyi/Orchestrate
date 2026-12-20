@@ -22,3 +22,4 @@ qt_add_resources(OrchestrateMicroTeX math_fonts PREFIX "/orchestrate-math"
 install(FILES microtex/LICENSE DESTINATION bin/licenses/microtex)
 install(DIRECTORY microtex/res/fonts/licences/ DESTINATION bin/licenses/microtex/fonts)
 install(FILES tinyxml2/LICENSE.txt DESTINATION bin/licenses/tinyxml2)
+install(FILES tabler-icons/LICENSE DESTINATION bin/licenses/tabler-icons)

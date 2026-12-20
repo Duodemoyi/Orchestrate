@@ -2223,6 +2223,7 @@ A^\top A=
         QVERIFY(tree && projects && search);
         auto *add = page->findChild<QPushButton *>("addWorkRecordButton");
         QVERIFY(add && add->isVisible());
+        QCOMPARE(tree->font().pointSize(), 11);
         QCOMPARE(add->x(), tree->x());
         QVERIFY(add->y() > tree->geometry().bottom());
         QCOMPARE(search->width(), tree->width());
@@ -2238,6 +2239,7 @@ A^\top A=
         QVERIFY(!projects->currentItem()->text().contains(QStringLiteral("进行中")));
         interactMenu([&](QMenu &menu) {
             require(menuAction(menu,QStringLiteral("进行中"))->isChecked(),"Default status missing");
+            for (auto *a : menu.actions()) require(!a->text().contains("Markdown"), "Project transfer action");
             capture(menu,QStringLiteral("project-status-menu"));
             menuAction(menu,QStringLiteral("已完成"))->trigger();
         }, [&]{ projects->customContextMenuRequested(projects->visualItemRect(projects->currentItem()).center()); });
@@ -2271,6 +2273,18 @@ A^\top A=
         QCOMPARE(initialization->childCount(),1);
         QCOMPARE(database_->workRecords(project).first().folderId,folder);
         QCoreApplication::processEvents();
+        const auto recordImage = initialization->child(0)->icon(0).pixmap(16,16).toImage();
+        QVERIFY(!recordImage.isNull());
+        tree->setCurrentItem(initialization->child(0));
+        interactMenu([&](QMenu &menu) {
+            for (auto *a : menu.actions()) require(!a->text().contains("Markdown"), "File transfer action");
+            menuAction(menu, QStringLiteral("改为笔记"))->trigger();
+        }, showMenu);
+        initialization = folderByName(QStringLiteral("初始化工作区"));
+        const auto noteImage = initialization->child(0)->icon(0).pixmap(16,16).toImage();
+        QVERIFY(!noteImage.isNull() && noteImage != recordImage);
+        QCOMPARE(database_->workRecords(project).first().kind, AppDatabase::FileKind::Note);
+        QVERIFY(initialization->child(0)->data(0, Qt::AccessibleTextRole).toString().contains(QStringLiteral("笔记")));
         const QRect folderRect=tree->visualItemRect(initialization);
         QTest::mouseClick(tree->viewport(),Qt::LeftButton,Qt::NoModifier,
             QPoint(folderRect.left()-tree->indentation()/2,folderRect.center().y()));
@@ -2303,14 +2317,18 @@ A^\top A=
             interact(QStringLiteral("重命名文件夹"),[&](QDialog &dialog) {
                 dialog.findChild<QLineEdit *>("recordFolderName")->setText(QStringLiteral("工作区初始化"));
                 saveDialog(dialog);
-            },[&]{menuAction(menu,QStringLiteral("重命名文件夹"))->trigger();});
+            },[&]{
+                require(menuAction(menu,QStringLiteral("批量导出 Markdown…")), "Folder export missing");
+                menuAction(menu,QStringLiteral("重命名文件夹"))->trigger();
+            });
         },showMenu);
         QVERIFY(folderByName(QStringLiteral("工作区初始化")));
-        interact(QStringLiteral("添加记录"),[&](QDialog &dialog) {
+        interact(QStringLiteral("添加笔记"),[&](QDialog &dialog) {
             dialog.findChild<StyledTitleEdit *>("workRecordTitle")->setText(QStringLiteral("建立项目约定"));
             dialogEditor(dialog)->setPlainText(sample);
             saveDialog(dialog);
-        },[&]{ button(window,QStringLiteral("添加记录"))->click(); });
+        },[&]{ button(window,QStringLiteral("添加笔记"))->click(); });
+        QCOMPARE(database_->workRecords(project).first().kind, AppDatabase::FileKind::Note);
         folderByName(QStringLiteral("工作区初始化"))->setExpanded(false);
         window.resize(1180,780);
         capture(window,QStringLiteral("collaboration-folders"));
@@ -2335,7 +2353,7 @@ A^\top A=
         interactMenu([&](QMenu &menu) {
             interact(QStringLiteral("删除文件夹"),[&](QDialog &dialog) {
                 auto *message=qobject_cast<QMessageBox *>(&dialog);
-                require(message && message->text().contains(QStringLiteral("记录会保留")),"Record preservation not explained");
+                require(message && message->text().contains(QStringLiteral("记录和笔记会保留")),"Record preservation not explained");
                 message->button(QMessageBox::Yes)->click();
             },[&]{menuAction(menu,QStringLiteral("删除文件夹…"))->trigger();});
         },showMenu);
@@ -2347,11 +2365,11 @@ A^\top A=
         QCOMPARE(matches.size(), 1);
         tree->setCurrentItem(folderByName(QStringLiteral("工作区初始化")));
         interactMenu([&](QMenu &menu) {
-            interact(QStringLiteral("删除协作记录"), [&](QDialog &dialog) {
+            interact(QStringLiteral("删除笔记"), [&](QDialog &dialog) {
                 auto *confirmation = qobject_cast<QMessageBox *>(&dialog);
                 require(confirmation, "Missing record deletion confirmation");
                 confirmation->button(QMessageBox::Yes)->click();
-            }, [&]{ menuAction(menu, QStringLiteral("删除记录…"))->trigger(); });
+            }, [&]{ menuAction(menu, QStringLiteral("删除笔记…"))->trigger(); });
         }, [&]{ tree->customContextMenuRequested(tree->visualItemRect(matches.first()).center()); });
         QCOMPARE(database_->workRecords(project).size(), 2);
         for (const auto &record : database_->workRecords(project))

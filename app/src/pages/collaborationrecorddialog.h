@@ -14,6 +14,9 @@ public:
     bool hasSaved() const { return saved_; }
     const AppDatabase::WorkRecord &record() const { return record_; }
     static QString displayTitle(const AppDatabase::WorkRecord &record);
+    static QString kindName(AppDatabase::FileKind kind);
+    static QIcon kindIcon(AppDatabase::FileKind kind);
+    void setFileKind(AppDatabase::FileKind kind);
 signals:
     void savedRecord(int id);
 

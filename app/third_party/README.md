@@ -1,4 +1,10 @@
-# Math preview dependencies
+# Bundled dependencies
+
+## Project file icons
+
+The record and note icons adapt Tabler Icons [file-time](https://tabler.io/icons/icon/file-time) and [book](https://tabler.io/icons/icon/book) with Orchestrate strokes, fills and theme colors. [MIT license](tabler-icons/LICENSE).
+
+## Math preview
 
 - [MicroTeX](microtex/) · commit `0e3707f6dafebb121d98b53c64364d16fefe481d` (MIT; font licenses in `microtex/res/fonts/licences`). Only the core and Qt backend are compiled.
 - [tinyxml2](tinyxml2/) · tag `11.0.0`, commit `9148bdf719e997d1f474be6bcc7943881046dba1` (zlib).

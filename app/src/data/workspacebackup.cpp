@@ -120,6 +120,9 @@ QString inspectDatabase(const QString &path, const QString &root, const std::ato
             return cancelled ? Cancelled : QStringLiteral("剪贴板图片缺失或校验失败。");
         const auto tables = db.tables(QSql::Tables);
         if (schema >= 14 && !tables.contains("project_record_pages")) return Invalid;
+        if (schema >= 15 && (!query.exec("SELECT 1 FROM project_work_records "
+                                         "WHERE file_kind IS NULL OR file_kind NOT IN (0,1) LIMIT 1")
+                             || query.next())) return Invalid;
         for (auto table : {"projects", "project_work_records", "project_record_folders", "app_settings",
                            "automation_tools", "tool_groups", "tool_commands", "command_notification_preferences",
                            "clipboard_tabs", "clipboard_items", "clipboard_folders", "workspace_recent_objects"})

@@ -5,6 +5,7 @@
 #include "projectspage.h"
 #include "platform/fileaccess.h"
 #include "collaborationrecorddialog.h"
+#include "markdowntransferdialog.h"
 #include "githistorywindow.h"
 #include "repositorybinding.h"
 #include "widgets/markdowntext.h"
@@ -47,6 +48,9 @@ namespace {
 constexpr int FolderRole = Qt::UserRole + 1;
 constexpr int PageSearchRole = Qt::UserRole + 2;
 constexpr int StarredRole = Qt::UserRole + 3;
+constexpr int FileKindRole = Qt::UserRole + 4;
+using FileKind = AppDatabase::FileKind;
+using FileEditor = CollaborationRecordDialog;
 QString projectStatus(bool completed) {
     return completed ? QStringLiteral("已完成") : QStringLiteral("进行中");
 }
@@ -171,7 +175,7 @@ ProjectsPage::ProjectsPage(AppDatabase *database, QWidget *parent) : QWidget(par
     search_ = new QLineEdit(recordsPanel_);
     search_->setObjectName(QStringLiteral("recordSearch"));
     search_->setPlaceholderText(QStringLiteral("搜索标题、页名、内容或文件夹"));
-    search_->setAccessibleName(QStringLiteral("搜索协作记录"));
+    search_->setAccessibleName(QStringLiteral("搜索项目文件"));
     search_->setClearButtonEnabled(true);
     records->addWidget(search_);
     auto *orderedRecords = new SiblingOrderTree(recordsPanel_);
@@ -212,9 +216,9 @@ ProjectsPage::ProjectsPage(AppDatabase *database, QWidget *parent) : QWidget(par
     workList_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     workList_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     workList_->setContextMenuPolicy(Qt::CustomContextMenu);
-    workList_->setAccessibleName(QStringLiteral("协作记录与文件夹"));
-    workList_->setToolTip(QStringLiteral("双击或按 Enter 打开记录；拖入文件夹归类，拖到空白处移回顶层；Ctrl+↑/↓ 调整同层顺序。"));
-    workList_->setAccessibleDescription(QStringLiteral("双击或按 Enter 打开记录；拖动排序或移入文件夹，空白处为项目顶层；Ctrl+上或下箭头调序。搜索时暂停拖动。"));
+    workList_->setAccessibleName(QStringLiteral("项目文件与文件夹"));
+    workList_->setToolTip(QStringLiteral("双击或按 Enter 打开文件；拖入文件夹归类，拖到空白处移回顶层；Ctrl+↑/↓ 调整同层顺序。"));
+    workList_->setAccessibleDescription(QStringLiteral("双击或按 Enter 打开文件；拖动排序或移入文件夹，空白处为项目顶层；Ctrl+上或下箭头调序。搜索时暂停拖动。"));
 
     workList_->installEventFilter(this);
     workList_->setMinimumHeight(120);
@@ -223,10 +227,17 @@ ProjectsPage::ProjectsPage(AppDatabase *database, QWidget *parent) : QWidget(par
     recordHint_->setWordWrap(true);
 
     records->addWidget(recordHint_);
-    auto *add = new QPushButton(QStringLiteral("添加记录"), recordsPanel_);
-    add->setObjectName(QStringLiteral("addWorkRecordButton"));
-    UiTheme::setRole(add, "primary");
-    records->addWidget(add, 0, Qt::AlignLeft);
+    auto *createFiles = new QHBoxLayout;
+    auto addButton = [this, recordsPanel_, createFiles](FileKind kind, const char *name) {
+        auto *button = new QPushButton(FileEditor::kindIcon(kind), QStringLiteral("添加") + FileEditor::kindName(kind), recordsPanel_);
+        button->setObjectName(name);
+        connect(button, &QPushButton::clicked, this, [this, kind] { recordDialog(true, kind); });
+        createFiles->addWidget(button);
+    };
+    addButton(FileKind::Record, "addWorkRecordButton");
+    addButton(FileKind::Note, "addNoteButton");
+    createFiles->addStretch();
+    records->addLayout(createFiles);
     detailsLayout->addWidget(recordsPanel_,1);
     splitter->addWidget(listCard);
     splitter->addWidget(details_);
@@ -248,7 +259,6 @@ ProjectsPage::ProjectsPage(AppDatabase *database, QWidget *parent) : QWidget(par
         if (item) for (const auto &project : database_->projects())
             if (project.id == item->data(Qt::UserRole).toInt()) { openProjectDirectory(project); break; }
     });
-    connect(add, &QPushButton::clicked, this, [this]{ recordDialog(true); });
     connect(createFolder, &QPushButton::clicked, this, [this]{ folderDialog(true); });
     connect(workList_, &QTreeWidget::itemDoubleClicked, this, [this]{ recordDialog(false); });
     connect(workList_, &QTreeWidget::customContextMenuRequested, this, &ProjectsPage::showRecordContextMenu);
@@ -506,7 +516,7 @@ bool ProjectsPage::deleteProject(QWidget *parent)
     dialog.setWindowTitle(QStringLiteral("确认删除项目"));
     dialog.resize(580, 240);
     auto *layout = new QVBoxLayout(&dialog);
-    auto *message = label(QStringLiteral("将删除项目“%1”、全部协作记录及文件夹，此操作无法撤销。项目目录中的文件不会删除。\n\n如果确定要删除，请完整输入：\n%2")
+    auto *message = label(QStringLiteral("将删除项目“%1”、全部记录、笔记及文件夹，此操作无法撤销。项目目录中的文件不会删除。\n\n如果确定要删除，请完整输入：\n%2")
                               .arg(projectName, required), QStringLiteral("deleteProjectPrompt"), &dialog);
     message->setWordWrap(true);
     layout->addWidget(message);
@@ -580,6 +590,8 @@ void ProjectsPage::refreshWorkRecords()
         folderItems.insert(folder.id,item);
         if (selectedFolder && folder.id == selected) workList_->setCurrentItem(item);
     }
+    const auto recordIcon = FileEditor::kindIcon(FileKind::Record);
+    const auto noteIcon = FileEditor::kindIcon(FileKind::Note);
     for (const auto &record : entries) {
         auto *folder = folderItems.value(record.folderId);
         auto *item = folder ? new QTreeWidgetItem(folder) : new QTreeWidgetItem(workList_);
@@ -589,12 +601,16 @@ void ProjectsPage::refreshWorkRecords()
         item->setData(0, StyledTitleDelegate::MarkupRole, markup);
         item->setData(0, Qt::UserRole, record.id);
         item->setData(0, FolderRole, false);
+        item->setData(0, FileKindRole, static_cast<int>(record.kind));
+        item->setIcon(0, record.kind == FileKind::Note ? noteIcon : recordIcon);
+        const auto description = plain + QStringLiteral(" · ") + FileEditor::kindName(record.kind);
+        item->setData(0, Qt::AccessibleTextRole, description);
         item->setData(0, SiblingOrderScopeRole, QStringLiteral("records.%1").arg(record.folderId));
         QStringList searchable;
         for (const auto &page : record.pages)
             searchable << page.name << MarkdownText::stripColorMarkup(page.content);
         item->setData(0, PageSearchRole, searchable.join('\n'));
-        item->setToolTip(0, plain + QStringLiteral("\n") + record.createdAt.toLocalTime().toString(QStringLiteral("yyyy-MM-dd HH:mm")));
+        item->setToolTip(0, description + QStringLiteral("\n") + record.createdAt.toLocalTime().toString(QStringLiteral("yyyy-MM-dd HH:mm")));
         if (!selectedFolder && record.id == selected) workList_->setCurrentItem(item);
     }
     filterRecords();
@@ -645,8 +661,8 @@ void ProjectsPage::filterRecords()
         anyVisible |= visible;
     }
     EmptyViewHint::update(workList_, anyVisible || current_.id <= 0 ? QString()
-        : query.isEmpty() ? QStringLiteral("暂无协作记录\n点击“添加记录”保存任务说明或提示词。")
-        : QStringLiteral("没有匹配的协作记录或文件夹\n清空搜索，查看全部记录。"));
+        : query.isEmpty() ? QStringLiteral("暂无项目文件\n添加记录或笔记，写下进展和想法。")
+        : QStringLiteral("没有匹配的文件或文件夹\n清空搜索，查看全部文件。"));
     recordHint_->setText(QStringLiteral("清除搜索后可拖动调整顺序。"));
     recordHint_->setVisible(!query.isEmpty() && current_.id > 0);
     // Filtering changes visible rows with tree signals blocked, including when
@@ -743,7 +759,7 @@ void ProjectsPage::deleteFolder()
     if (!item || !item->data(0,FolderRole).toBool()) return;
     const int id = item->data(0,Qt::UserRole).toInt();
     if (QMessageBox::question(this,QStringLiteral("删除文件夹"),
-        QStringLiteral("删除文件夹“%1”？其中的协作记录会保留，并移回项目顶层。").arg(item->text(0)),
+        QStringLiteral("删除文件夹“%1”？其中的记录和笔记会保留，并移回项目顶层。").arg(item->text(0)),
         QMessageBox::Yes | QMessageBox::No,QMessageBox::No) != QMessageBox::Yes) return;
     QString error;
     if (!database_->deleteRecordFolder(id,&error)) { showError(error); return; }
@@ -759,15 +775,35 @@ void ProjectsPage::showRecordContextMenu(const QPoint &position)
     QMenu menu(this);
     menu.setObjectName(QStringLiteral("recordContextMenu"));
     if (item && !item->data(0,FolderRole).toBool()) {
-        menu.addAction(QStringLiteral("打开记录"),this,[this]{ recordDialog(false); });
+        const int id = item->data(0, Qt::UserRole).toInt();
+        const auto kind = static_cast<FileKind>(item->data(0, FileKindRole).toInt());
+        const auto target = kind == FileKind::Note ? FileKind::Record : FileKind::Note;
+        menu.addAction(QStringLiteral("打开") + FileEditor::kindName(kind), this, [this] { recordDialog(false); });
+        menu.addAction(FileEditor::kindIcon(target), QStringLiteral("改为") + FileEditor::kindName(target), this, [this, id, target] {
+            QString error;
+            if (!database_->setWorkRecordKind(id, target, &error)) { showError(error); return; }
+            if (auto *workspace = ContentWorkspace::find(this)) {
+                const auto key = QStringLiteral("project/%1/record/%2").arg(current_.id).arg(id);
+                if (auto *editor = qobject_cast<FileEditor *>(workspace->content(key))) editor->setFileKind(target);
+            }
+            refreshWorkRecords();
+        });
         menu.addSeparator();
-        menu.addAction(QStringLiteral("删除记录…"),this,&ProjectsPage::deleteWorkRecord);
+        menu.addAction(QStringLiteral("删除%1…").arg(FileEditor::kindName(kind)), this, &ProjectsPage::deleteWorkRecord);
     } else {
-        menu.addAction(item ? QStringLiteral("在此文件夹添加记录") : QStringLiteral("添加记录"),this,[this]{ recordDialog(true); });
+        for (auto kind : {FileKind::Record, FileKind::Note}) {
+            const auto label = item ? QStringLiteral("在此文件夹添加%1") : QStringLiteral("添加%1");
+            menu.addAction(FileEditor::kindIcon(kind), label.arg(FileEditor::kindName(kind)),
+                           this, [this, kind] { recordDialog(true, kind); });
+        }
         menu.addAction(QStringLiteral("新建文件夹"),this,[this]{ folderDialog(true); });
         if (item) {
             menu.addSeparator();
             const int folderId = item->data(0,Qt::UserRole).toInt();
+            menu.addAction(UiTheme::icon("download"), QStringLiteral("批量导出 Markdown…"), this,
+                           [this, folderId, name = item->text(0)] {
+                MarkdownTransferDialog::runExportFolder(this, *database_, current_.id, folderId, name);
+            });
             const bool starred = item->data(0,StarredRole).toBool();
             auto *star = menu.addAction(UiTheme::icon(QStringLiteral("star")),
                 starred ? QStringLiteral("取消重点标记") : QStringLiteral("标记重点并置顶"), this, [this,folderId,starred] {
@@ -794,20 +830,21 @@ void ProjectsPage::openRecord(int recordId)
     }
 }
 
-void ProjectsPage::recordDialog(bool creating)
+void ProjectsPage::recordDialog(bool creating, FileKind kind)
 {
-    auto record=currentWorkRecord();
+    auto record = creating ? AppDatabase::WorkRecord{} : currentWorkRecord();
     if(current_.id<=0 || (!creating && record.id<=0)) return;
     const int projectId=current_.id;
     const int folderId=creating ? selectedFolderId() : record.folderId;
     if (creating) {
-        record = {};
+        record.kind = kind;
         record.projectId = projectId;
         record.folderId = folderId;
     }
     auto *workspace=ContentWorkspace::find(this);
     const QString prefix=QStringLiteral("project/%1/record/").arg(projectId);
-    const QString key=prefix+(creating ? QStringLiteral("new/%1").arg(folderId) : QString::number(record.id));
+    const auto newKey = kind == FileKind::Note ? QStringLiteral("new-note/%1") : QStringLiteral("new/%1");
+    const QString key = prefix + (creating ? newKey.arg(folderId) : QString::number(record.id));
     if (workspace && workspace->activate(key,this)) return;
     auto *dialog=new CollaborationRecordDialog(database_, record, this);
     connect(dialog,&CollaborationRecordDialog::savedRecord,this,[this,dialog,workspace,prefix,projectId,folderId](int id) {
@@ -826,7 +863,8 @@ void ProjectsPage::deleteWorkRecord()
 {
     const auto record=currentWorkRecord();
     if(record.id<=0) return;
-    if(QMessageBox::question(this,QStringLiteral("删除协作记录"),QStringLiteral("确定删除这条协作记录吗？"),
+    const auto kind = FileEditor::kindName(record.kind);
+    if(QMessageBox::question(this,QStringLiteral("删除") + kind, QStringLiteral("确定删除这份%1及其全部页面吗？").arg(kind),
                              QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes) return;
     if (auto *workspace=ContentWorkspace::find(this))
         if (!workspace->closePage(QStringLiteral("project/%1/record/%2").arg(record.projectId).arg(record.id))) return;

@@ -4,6 +4,7 @@
 #include "startupcoordinator.h"
 #include "version.h"
 #include "platform/instancelock.h"
+#include "platform/installdirguard.h"
 #include "platform/portablelauncher.h"
 #include "platform/fileaccess.h"
 #include "update/updatewidget.h"
@@ -46,6 +47,10 @@ int main(int argc, char *argv[])
         QMessageBox::critical(nullptr, app.applicationDisplayName(), pending);
         return 1;
     }
+    if (!InstallDirGuard::ensureWritableOrMigrate(root.path(), app.applicationFilePath())) {
+        return 0;
+    }
+
     std::shared_ptr<WorkspaceBackup> restore;
     const int result = runWorkspace(app, restore);
     if (!restore) return result;

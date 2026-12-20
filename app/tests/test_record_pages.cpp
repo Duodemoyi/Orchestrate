@@ -198,7 +198,7 @@ private slots:
         dialog.activateWindow();
         QTRY_VERIFY(dialog.isActiveWindow());
         pages->currentEditor()->setFocus();
-        QTest::qWait(40);
+        QCoreApplication::processEvents();
         TestSupport::capture(dialog, "record");
         QCOMPARE(dialog.findChildren<HeadingTextEdit *>().size(), 1);
         for (int i = 1; i < 5; ++i) {
@@ -218,10 +218,33 @@ private slots:
         TestSupport::capture(dialog, "narrow");
         QTest::keyClick(pages->currentEditor(), Qt::Key_PageUp, Qt::ControlModifier);
         QCOMPARE(pages->currentEditor()->toPlainText(), QString("fourth"));
+        auto *active = pages->currentEditor();
+        QTest::keyClick(active, Qt::Key_PageDown, Qt::ControlModifier | Qt::ShiftModifier);
+        QCOMPARE(pages->pages().last().content, QString("fourth"));
+        auto numbers = dialog.findChildren<QToolButton *>("recordPageNumber");
+        auto *last = numbers.at(1);
+        QVERIFY(last->isChecked() && !numbers.at(2)->isVisible());
+        auto *prev = dialog.findChild<QToolButton *>("recordPreviousPage");
+        const auto hover = last->mapFromGlobal(prev->mapToGlobal(prev->rect().center()));
+        QTest::mousePress(last, Qt::LeftButton);
+        QTest::mouseMove(last, hover);
+        // Wait for the first scroll, then drive the same timer without extra real-time delays.
+        QTRY_VERIFY_WITH_TIMEOUT(numbers.first()->property("page").toInt() < 3, 2000);
+        auto *scroll = pages->findChild<QTimer *>(QString(), Qt::FindDirectChildrenOnly);
+        QVERIFY(scroll);
+        for (int i = 0; i < 2 && scroll->isActive(); ++i)
+            QVERIFY(QMetaObject::invokeMethod(scroll, "timeout"));
+        QCOMPARE(numbers.first()->property("page").toInt(), 0);
+        QVERIFY(!scroll->isActive());
+        QTest::mouseRelease(last, Qt::LeftButton, Qt::NoModifier, hover);
+        QCOMPARE(pages->pages().first().content, QString("fourth"));
+        QCOMPARE(pages->currentEditor(), active);
         QTest::keyClick(pages->currentEditor(), Qt::Key_S, Qt::ControlModifier);
         QCOMPARE(status->text(), QStringLiteral("✓"));
+        auto *clear = status->parentWidget()->findChild<QTimer *>(QString(), Qt::FindDirectChildrenOnly);
+        QVERIFY(clear && clear->isActive());
         pages->currentEditor()->setPlainText("after save");
-        QTest::qWait(1350);
+        QVERIFY(!clear->isActive());
         QVERIFY(status->isVisible());
         QCOMPARE(status->text(), QStringLiteral("●"));
         QVERIFY(db_.deleteWorkRecord(draft.id));
@@ -239,7 +262,30 @@ private slots:
         auto *pages = dialog.findChild<RecordBodyPages *>();
         dialog.findChild<StyledTitleEdit *>("workRecordTitle")->setText("new title");
         dialog.findChild<QToolButton *>("recordNextPage")->click();
-        pages->currentEditor()->setPlainText("new version");
+        auto *editor = pages->currentEditor();
+        auto *source = editor->findChild<QPlainTextEdit *>("headingSource");
+        source->selectAll();
+        source->insertPlainText("new version");
+        QCoreApplication::processEvents();
+        auto numbers = dialog.findChildren<QToolButton *>("recordPageNumber");
+        auto *from = numbers.at(1);
+        auto *to = numbers.at(0);
+        const QPoint drop = from->mapFromGlobal(to->mapToGlobal(to->rect().center()));
+        auto drag = [&] {
+            QTest::mousePress(from, Qt::LeftButton);
+            QTest::mouseMove(from, drop);
+        };
+        drag();
+        QTest::keyClick(from, Qt::Key_Escape);
+        QTest::mouseRelease(from, Qt::LeftButton, Qt::NoModifier, drop);
+        QCOMPARE(pages->pages().first().name, QString("First"));
+        drag();
+        QTest::mouseRelease(from, Qt::LeftButton, Qt::NoModifier, drop);
+        QCOMPARE(pages->pages().first().name, QString("Second"));
+        QCOMPARE(pages->currentEditor(), editor);
+        source->undo();
+        QCOMPARE(pages->pages().first().content, QString("old"));
+        source->redo();
         {
             auto connection = QSqlDatabase::addDatabase("QSQLITE", "page-failure");
             connection.setDatabaseName(db_.databasePath());
@@ -261,8 +307,8 @@ private slots:
         QSqlDatabase::removeDatabase("page-failure");
         QVERIFY(dialog.saveDraft());
         const auto saved = db_.workRecords(project_).first();
-        QCOMPARE(saved.pages.first().content, record.pages.first().content);
-        QCOMPARE(saved.pages.last().content, QString("new version"));
+        QCOMPARE(saved.pages.first().content, QString("new version"));
+        QCOMPARE(saved.pages.last().content, record.pages.first().content);
         QCOMPARE(saved.title, QString("new title"));
         QVERIFY(db_.deleteWorkRecord(record.id));
     }

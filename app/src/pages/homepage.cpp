@@ -160,7 +160,7 @@ HomePage::Section HomePage::makeSection(RecentKind kind, const QString &title, c
     UiTheme::setRole(section.action, "quiet");
     auto *actions = new QHBoxLayout;
     actions->addWidget(section.action);
-    section.example = new QPushButton(project ? QStringLiteral("导入演示记录") : QStringLiteral("导入示例工具"), statePage);
+    section.example = new QPushButton(project ? QStringLiteral("导入演示笔记") : QStringLiteral("导入示例工具"), statePage);
     section.example->setObjectName(project ? "importDemoRecord" : "importExampleTool");
     section.example->setToolTip(project ? QStringLiteral("新建示例项目，查看公式、插图和文字着色。")
         : QStringLiteral("先预览再导入。运行示例需 Python 3.9 或更高版本，导入时不会运行命令。"));

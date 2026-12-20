@@ -1,6 +1,7 @@
 #include "collaborationrecorddialog.h"
 #include "recordbodypages.h"
 #include "ui/editorheader.h"
+#include "ui/theme.h"
 #include "widgets/markdowntext.h"
 #include "widgets/recordimagestore.h"
 #include "widgets/styledtitleedit.h"
@@ -20,7 +21,25 @@ QString CollaborationRecordDialog::displayTitle(const AppDatabase::WorkRecord &r
             return image.alt.isEmpty() ? QStringLiteral("[图片]") : QStringLiteral("[图片] %1").arg(image.alt);
         return line.left(120);
     }
-    return QStringLiteral("未命名记录");
+    return QStringLiteral("未命名") + kindName(record.kind);
+}
+
+QString CollaborationRecordDialog::kindName(AppDatabase::FileKind kind)
+{
+    return kind == AppDatabase::FileKind::Note ? QStringLiteral("笔记") : QStringLiteral("记录");
+}
+
+QIcon CollaborationRecordDialog::kindIcon(AppDatabase::FileKind kind)
+{
+    return UiTheme::icon(kind == AppDatabase::FileKind::Note ? "note-book" : "record-clock");
+}
+
+void CollaborationRecordDialog::setFileKind(AppDatabase::FileKind kind)
+{
+    record_.kind = kind;
+    const auto label = kindName(kind);
+    editorHeader()->setTypeIcon(kindIcon(kind), label);
+    setWindowTitle((record_.id > 0 ? QStringLiteral("编辑") : QStringLiteral("添加")) + label);
 }
 
 CollaborationRecordDialog::CollaborationRecordDialog(AppDatabase *database,
@@ -28,7 +47,6 @@ CollaborationRecordDialog::CollaborationRecordDialog(AppDatabase *database,
     : DraftDialog(parent), database_(database), record_(std::move(record))
 {
     setObjectName("collaborationRecordDialog");
-    setWindowTitle(record_.id > 0 ? QStringLiteral("编辑记录") : QStringLiteral("添加记录"));
     setWindowFlag(Qt::WindowMaximizeButtonHint);
     resize(880, 660);
     setMinimumSize(560, 400);
@@ -47,6 +65,7 @@ CollaborationRecordDialog::CollaborationRecordDialog(AppDatabase *database,
     title_->setText(record_.id > 0 ? displayTitle(record_) : record_.title);
     savedTitle_ = title_->text().trimmed();
     layout->addWidget(createEditorHeader(title_, "note", "recordSaveStatus"));
+    setFileKind(record_.kind);
     body_ = new RecordBodyPages(database_, imageStore_, editorHeader(), this);
     body_->load(record_.pages);
     layout->addWidget(body_, 1);
@@ -70,7 +89,7 @@ CollaborationRecordDialog::CollaborationRecordDialog(AppDatabase *database,
 bool CollaborationRecordDialog::save()
 {
     if (MarkdownText::stripColorMarkup(title_->text()).trimmed().isEmpty()) {
-        showSaveError(QStringLiteral("请填写记录标题。"));
+        showSaveError(QStringLiteral("请填写%1标题。").arg(kindName(record_.kind)));
         title_->setFocus();
         return false;
     }
@@ -91,7 +110,7 @@ bool CollaborationRecordDialog::save()
     record_ = draft;
     saved_ = true;
     savedTitle_ = draft.title;
-    setWindowTitle(QStringLiteral("编辑记录"));
+    setFileKind(record_.kind);
     showSavedStatus();
     emit savedRecord(record_.id);
     return true;

@@ -16,7 +16,7 @@ class WorkspaceRepository;
 class AppDatabase
 {
 public:
-    static constexpr int CurrentSchemaVersion = 14;
+    static constexpr int CurrentSchemaVersion = 15;
 
     struct ClipboardTab {
         int id = 0;
@@ -69,6 +69,7 @@ public:
         }
     };
 
+    enum class FileKind { Record = 0, Note = 1 };
     struct WorkRecord {
         int id = 0;
         int projectId = 0;
@@ -77,6 +78,7 @@ public:
         QDateTime createdAt;
         QDateTime updatedAt;
         int folderId = 0;
+        FileKind kind = FileKind::Record;
     };
 
     struct ToolGroup {
@@ -174,6 +176,7 @@ public:
     // Removing a folder keeps its records at the project root.
     bool deleteRecordFolder(int id, QString *errorMessage = nullptr);
     bool setWorkRecordFolder(int id, int folderId, QString *errorMessage = nullptr);
+    bool setWorkRecordKind(int id, FileKind kind, QString *errorMessage = nullptr);
     QList<WorkRecord> workRecords(int projectId, QString *errorMessage = nullptr) const;
     // Save all user-authored fields together; update identity/timestamps only on success.
     bool createProjectWithRecord(const QString &name, WorkRecord *record, QString *errorMessage);

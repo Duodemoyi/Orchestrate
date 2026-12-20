@@ -442,7 +442,9 @@ bool RecordImageStore::exportImage(const QString &id, const QString &destination
             if (!src.open(QIODevice::ReadOnly)) {
                 return fail(error, QStringLiteral("无法读取图片文件：%1").arg(src.errorString()));
             }
-            const QByteArray bytes = src.readAll();
+            const QByteArray bytes = src.read(MaximumBytes + 1);
+            if (bytes.isEmpty() || bytes.size() > MaximumBytes || src.error() != QFile::NoError)
+                return fail(error, QStringLiteral("图片读取失败或超过 16 MiB。"));
             QSaveFile out(destinationPath);
             if (!out.open(QIODevice::WriteOnly) || out.write(bytes) != bytes.size() || !out.commit()) {
                 return fail(error, QStringLiteral("导出图片失败：%1").arg(out.errorString()));

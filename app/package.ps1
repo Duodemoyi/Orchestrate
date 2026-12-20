@@ -149,6 +149,7 @@ try {
 
     foreach ($required in @('Orchestrate.exe', 'OrchestrateMath.exe', 'OrchestrateOcr.exe', 'LICENSE', 'CHANGELOG.md',
             'licenses/microtex/LICENSE', 'licenses/microtex/fonts/OFL.txt', 'licenses/tinyxml2/LICENSE.txt',
+            'licenses/tabler-icons/LICENSE',
             'Qt6Core.dll', 'Qt6Gui.dll', 'Qt6Widgets.dll', 'Qt6Sql.dll', 'Qt6Network.dll',
             'libgcc_s_seh-1.dll', 'libstdc++-6.dll', 'libwinpthread-1.dll', 'platforms/qwindows.dll',
             'sqldrivers/qsqlite.dll', 'imageformats/qgif.dll', 'tls/qschannelbackend.dll', 'updater/Update-Orchestrate.ps1',
