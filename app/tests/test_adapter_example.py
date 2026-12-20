@@ -102,16 +102,24 @@ with tempfile.TemporaryDirectory(prefix="orchestrate-example-") as temporary:
         assert "ORCHESTRATE_TEST_SECRET" not in serialized
         assert not list((root / "state").glob("*.tmp"))
 
-    before = state_path.read_bytes()
     spec = importlib.util.spec_from_file_location("adapter_example", script)
     adapter = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(adapter)
-    with patch.object(adapter.os, "replace", side_effect=OSError("simulated replacement failure")):
+    if os.name == "nt":
+        # A Windows reader can deny replacement. Release the handle on the first retry.
+        with state_path.open("rb") as reader, patch.object(adapter.time, "sleep", lambda _: reader.close()):
+            adapter.atomic_json(state_path, {"result": "refreshed"})
+        assert json.loads(state_path.read_text(encoding="utf-8")) == {"result": "refreshed"}
+
+    before = state_path.read_bytes()
+    busy = PermissionError("simulated sharing violation")
+    busy.winerror = 32
+    with patch.object(adapter.os, "replace", side_effect=busy) as replace, patch.object(adapter.time, "sleep"):
         try:
             adapter.atomic_json(state_path, {"result": "failure"})
             raise AssertionError("Expected replace failure")
-        except OSError:
-            pass
+        except PermissionError:
+            assert 1 < replace.call_count <= 6
     assert state_path.read_bytes() == before
     assert not list((root / "state").glob("*.tmp"))
 print("PASS adapter foreground/background success/failure, paired identity, arbitrary-name declaration, atomic writes")

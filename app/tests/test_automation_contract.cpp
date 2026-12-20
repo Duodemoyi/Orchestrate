@@ -1874,6 +1874,8 @@ p = pathlib.Path(sys.argv[1])
 
             const auto state = page.service_->stateCache_.value(toolId);
             const auto association = state.value("orchestrate_run").toObject();
+            if (association.value("run_id").toString() != runId.toString())
+                qWarning().noquote() << command.stableKey << page.service_->runRecords_.value(toolId).output;
             QCOMPARE(association.value("run_id").toString(), runId.toString());
             QCOMPARE(association.value("command_id").toString(), command.stableKey);
             QCOMPARE(state.value("result").toString(), item.result);
@@ -1885,7 +1887,6 @@ p = pathlib.Path(sys.argv[1])
             // Re-reading the same terminal snapshot must not emit a second notification.
             page.service_->refreshStateForTool(toolId);
             QTRY_VERIFY_WITH_TIMEOUT(!page.service_->stateReadsInFlight_.contains(toolId), 5000);
-            QTest::qWait(80);
             QCOMPARE(notifications.size(), previousNotifications + 1);
         }
 #endif
