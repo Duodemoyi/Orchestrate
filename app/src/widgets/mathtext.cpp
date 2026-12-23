@@ -26,10 +26,10 @@ QImage MathText::displayImage(const QImage &raster, const QSize &size)
     return image;
 }
 
-QVector<MathText::Span> MathText::spans(const QString &source)
+QVector<MathText::Span> MathText::spans(const QString &source, QByteArray *codeMask)
 {
     QVector<Span> result;
-    if (!source.contains('$') && !source.contains(QStringLiteral("\\("))
+    if (!codeMask && !source.contains('$') && !source.contains(QStringLiteral("\\("))
         && !source.contains(QStringLiteral("\\["))) return result;
     QByteArray code(source.size(), 0);
     QChar fence;
@@ -55,11 +55,12 @@ QVector<MathText::Span> MathText::spans(const QString &source)
                 auto j = i;
                 while (j < end && source.at(j) == '`') ++j;
                 const auto markerText = source.mid(i, j - i);
-                auto close = source.indexOf(markerText, j);
+                const auto line = QStringView(source).first(end);
+                auto close = line.indexOf(markerText, j);
                 while (close >= 0 && close < end
                        && ((close > j && source.at(close - 1) == '`')
                            || (close + markerText.size() < end && source.at(close + markerText.size()) == '`')))
-                    close = source.indexOf(markerText, close + markerText.size());
+                    close = line.indexOf(markerText, close + markerText.size());
                 if (close >= 0 && close < end) {
                     std::fill(code.begin() + i, code.begin() + close + markerText.size(), 1);
                     i = close + markerText.size() - 1;
@@ -68,6 +69,7 @@ QVector<MathText::Span> MathText::spans(const QString &source)
         }
         start = end + 1;
     }
+    if (codeMask) *codeMask = code;
     for (qsizetype i = 0; i < source.size() && result.size() < 128; ++i) {
         if (code.at(i)) continue;
         const auto ch = source.at(i);

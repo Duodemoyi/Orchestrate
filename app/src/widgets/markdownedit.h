@@ -126,6 +126,7 @@ private:
     void activateCursor();
     void replaceSource(int start, int length, const QString &text, bool preserveColorTags = false, bool stepBackOne = false);
     void editTextProtectingImages(int start, int length, QString text);
+    void pasteText(QString text, bool restoreEscapes);
     void history(bool redo);
     bool tableMove(bool backward);
     void tableOperation(int operation);

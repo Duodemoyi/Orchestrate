@@ -4,11 +4,13 @@
 #include "ui/theme.h"
 #include <QBuffer>
 #include <QFontDatabase>
+#include <QFontMetricsF>
 #include <QRegularExpression>
 #include <QTextBlock>
 #include <QTextDocument>
 #include <QTextImageFormat>
 #include <QTextTable>
+#include <algorithm>
 #include <cmath>
 
 namespace {
@@ -927,6 +929,104 @@ MarkdownText::ColorReplaceResult MarkdownText::replacePreservingColorTags(
             out.mid(cp, int(out.size()) - cp - cs), lineStart + cursorInOut};
 }
 
+QString MarkdownText::restoreEscapes(const QString &source, int start, int end)
+{
+    start = qBound(0, start, int(source.size()));
+    end = qBound(start, end, int(source.size()));
+    const auto text = QStringView(source).first(end);
+    if (!text.sliced(start).contains('\\')) return source.mid(start, end - start);
+
+    // A selection can start halfway through a code sample. Keep the original
+    // offsets until all pairs have been matched, including bold around code.
+    QByteArray literal;
+    const auto protect = [&](int pos, int length) {
+        std::fill(literal.begin() + pos, literal.begin() + pos + length, 1);
+    };
+    for (const auto &span : MathText::spans(source, &literal)) protect(span.start, span.length);
+    for (const auto &image : imageTokens(source)) protect(image.start, image.length);
+
+    QByteArray drop(end, 0);
+    const auto findClose = [&](int from, int limit, QStringView marker) {
+        const auto range = text.first(limit);
+        for (int at = range.indexOf(marker, from); at >= 0; at = range.indexOf(marker, at + 1)) {
+            if (text[at - 1] == '\\') continue;
+            // A doubled delimiter must never bridge a code sample or another formula.
+            if (QByteArrayView(literal).sliced(from, at - from + 1).contains(char(1))) return -1;
+            return at;
+        }
+        return -1;
+    };
+    static const QRegularExpression path(QStringLiteral(R"((?:[A-Za-z]:|\.{1,2}|\\\\[\w.-]+)\\)"),
+                                         QRegularExpression::UseUnicodePropertiesOption);
+    bool continued = false;
+    for (int line = start; line < end;) {
+        int stop = text.indexOf('\n', line);
+        if (stop < 0) stop = end;
+        int first = line;
+        while (first < stop && text[first] == ' ') ++first;
+        int strong = -1;
+        bool changed = false;
+        for (int i = first; i < stop; ++i) {
+            if (text[i] != '\\' || literal.at(i) || (i && text[i - 1] == '\\')) continue;
+            const auto rest = text.sliced(i, stop - i);
+            if (i == first && (line == 0 || text[line - 1] == '\n') && rest.size() > 2
+                && QStringView(u"-+*").contains(rest[1]) && rest[2] == ' ') {
+                drop[i] = 1;
+                changed = true;
+            } else if (rest.startsWith(u"\\`")) {
+                const int close = findClose(i + 2, stop, u"\\`");
+                if (close > i + 2) {
+                    drop[i] = drop[close] = 1;
+                    i = close + 1;
+                    changed = true;
+                }
+            } else if (rest.startsWith(u"\\*\\*")) {
+                if (strong < 0) strong = i;
+                else if (i > strong + 4) {
+                    drop[strong] = drop[strong + 2] = drop[i] = drop[i + 2] = 1;
+                    strong = -1;
+                    changed = true;
+                }
+                i += 3;
+            } else if (rest.startsWith(u"\\\\(") || rest.startsWith(u"\\\\[")) {
+                const bool display = rest[2] == '[';
+                const int limit = qMin(display ? end : stop, i + 4096 + 6);
+                const int close = findClose(i + 3, limit, display ? u"\\\\]" : u"\\\\)");
+                if (close <= i + 3) continue;
+                drop[i] = drop[close] = 1;
+                // Only a braced subscript in doubled delimiters is ambiguous.
+                // Leave TeX commands, literal underscores and matrix row breaks alone.
+                for (int j = i + 3; j < close; ++j) {
+                    if (text[j] != '\\') continue;
+                    const int run = j;
+                    while (j < close && text[j] == '\\') ++j;
+                    if ((j - run == 1 || j - run == 3) && text.sliced(j).startsWith(u"_{"))
+                        std::fill(drop.begin() + run, drop.begin() + j, 1);
+                }
+                i = close + 2;
+                if (i >= stop) {
+                    stop = text.indexOf('\n', i);
+                    if (stop < 0) stop = end;
+                    strong = -1;
+                }
+                changed = true;
+            }
+        }
+        // Strip exported hard breaks only on a repaired line or its blank continuation.
+        const bool hardBreak = stop > first && stop < source.size() && source[stop] == '\n'
+            && text[stop - 1] == '\\' && !literal.at(stop - 1);
+        if (stop == first + 1) continued = continued && hardBreak;
+        else continued = changed && hardBreak && text[stop - 2] != '\\'
+            && !path.matchView(text.sliced(line, stop - line)).hasMatch();
+        if (continued) drop[stop - 1] = 1;
+        line = stop + 1;
+    }
+    QString result;
+    result.reserve(end - start);
+    for (int i = start; i < end; ++i) if (!drop.at(i)) result += text[i];
+    return result;
+}
+
 QString MarkdownText::extractSelectionSource(const QString &source, int start, int end, bool markdownBlocks)
 {
     const int total = int(source.size());
@@ -1256,6 +1356,7 @@ MarkdownText::Rendered MarkdownText::render(const Block &b, const QFont &font,
         return {QTextDocumentFragment(&w.document), w.positions, cacheKey(b, activeStart, activeEnd, vwBucket), w.document.begin().blockFormat()};
     }
 
+    QString listMarker;
     if (b.kind == Kind::Heading) {
         constexpr qreal scales[]{1, 1.6, 1.35, 1.15, 1.1, 1.05, 1};
         style.setFontPointSize((font.pointSizeF() > 0 ? font.pointSizeF() : 10) * scales[b.level]);
@@ -1267,8 +1368,16 @@ MarkdownText::Rendered MarkdownText::render(const Block &b, const QFont &font,
         paragraph.setNonBreakableLines(true);
     } else if (b.kind == Kind::Quote) {
         paragraph.setLeftMargin(18); style.setForeground(QColor(UiTheme::Muted));
-    } else if (b.kind == Kind::List) paragraph.setLeftMargin(12 + b.level * 16);
-    else if (b.kind == Kind::Formula && !active) { paragraph.setAlignment(Qt::AlignHCenter); paragraph.setTopMargin(8); paragraph.setBottomMargin(8); }
+    } else if (b.kind == Kind::List) {
+        paragraph.setLeftMargin(12 + b.level * 16);
+        if (!active) {
+            const auto marker = b.text.left(b.prefix).trimmed();
+            listMarker = marker.size() == 1 ? QStringLiteral("• ") : marker + ' ';
+            const qreal width = QFontMetricsF(font).horizontalAdvance(listMarker);
+            paragraph.setLeftMargin(paragraph.leftMargin() + width);
+            paragraph.setTextIndent(-width);
+        }
+    } else if (b.kind == Kind::Formula && !active) { paragraph.setAlignment(Qt::AlignHCenter); paragraph.setTopMargin(8); paragraph.setBottomMargin(8); }
     w.cursor.setBlockFormat(paragraph);
     if (b.kind == Kind::Table) {
         QTextTableFormat tableFormat;
@@ -1299,10 +1408,7 @@ MarkdownText::Rendered MarkdownText::render(const Block &b, const QFont &font,
     } else if (b.kind == Kind::Code) w.text(qMin(b.prefix, int(b.text.size())), qMax(0, int(b.text.size()) - b.prefix - b.level), style);
     else if (b.kind == Kind::Rule) { w.cursor.setBlockFormat(paragraph); w.literal(QStringLiteral("────────────"), 0, int(b.text.size()), style); }
     else {
-        if (b.kind == Kind::List) {
-            const auto marker = b.text.left(b.prefix).trimmed();
-            w.literal(marker.size() == 1 ? QStringLiteral("• ") : marker + ' ', 0, b.prefix, style);
-        }
+        if (!listMarker.isEmpty()) w.literal(listMarker, 0, b.prefix, style);
         w.inlines(b.prefix, int(b.text.size()) - b.prefix, style);
     }
     w.point(w.document.characterCount() - 1, int(b.text.size()));

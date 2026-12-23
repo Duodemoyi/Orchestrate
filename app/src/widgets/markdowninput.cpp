@@ -624,11 +624,25 @@ void MarkdownEdit::insertFromMimeData(const QMimeData *data)
         // If MIME data only contained an invalid image (no plain text), don't fall through silently.
         if (!data->hasText()) return;
     }
-    if (!data->hasText()) return;
+    if (data->hasText()) pasteText(data->text(), false);
+}
+
+void MarkdownEdit::pasteText(QString text, bool restoreEscapes)
+{
+    if (isReadOnly() || text.isEmpty()) return;
     clearImageSelection();
     activateCursor();
     refresh();
-    editTextProtectingImages(qMin(position_, anchor_), qAbs(position_ - anchor_), data->text());
+    const int start = qMin(position_, anchor_), length = qAbs(position_ - anchor_);
+    if (restoreEscapes) {
+        // Include the surrounding lines so that pasting into a code block stays literal.
+        text.replace("\r\n", "\n").replace('\r', '\n');
+        QString draft = snapshot_;
+        draft.replace(start, length, text);
+        text = MarkdownText::restoreEscapes(draft, start, start + text.size());
+    }
+    editTextProtectingImages(start, length, text);
+    if (restoreEscapes) resetCursorActivation();
 }
 
 QMimeData *MarkdownEdit::createMimeDataFromSelection() const
@@ -760,11 +774,36 @@ void MarkdownEdit::contextMenuEvent(QContextMenuEvent *event)
         const auto *clip = QApplication::clipboard()->mimeData();
         const bool canPaste = clip && (clip->hasText() || (imageStore_ && (clip->hasFormat(RecordImageMimeType) || RecordImageStore::hasImageMimeData(clip))));
         menu.addAction(QStringLiteral("粘贴"), QKeySequence::Paste, this, [this] { insertFromMimeData(QApplication::clipboard()->mimeData()); })->setEnabled(canPaste);
+        if (clip && clip->hasText() && !clip->hasFormat(RecordImageMimeType)) {
+            menu.addAction(QStringLiteral("粘贴并还原 Markdown 转义"), this, [this] {
+                pasteText(QApplication::clipboard()->text(), true);
+            });
+        }
         if (clip && imageStore_ && RecordImageStore::hasImageMimeData(clip) && !shouldPasteImage(clip)) {
             menu.addAction(QStringLiteral("粘贴为图片"), this, [this] { insertImagesFromMimeData(QApplication::clipboard()->mimeData(), -1); });
         }
 
         menu.addSeparator();
+        if (textCursor().hasSelection()) {
+            const int start = qMin(position_, anchor_), end = qMax(position_, anchor_);
+            const auto restored = MarkdownText::restoreEscapes(snapshot_, start, end);
+            if (restored.size() < end - start) {
+                menu.addAction(QStringLiteral("还原选区的 Markdown 转义"), this,
+                               [this, start, end, restored, original = snapshot_] {
+                    if (isReadOnly() || source_->toPlainText() != original) return;
+                    // This is a source edit. Keep even empty color tags outside the selection.
+                    QString updated = original;
+                    updated.replace(start, end - start, restored);
+                    applyMinimalDiff(source_, original, updated);
+                    auto cursor = source_->textCursor();
+                    cursor.setPosition(start + restored.size());
+                    source_->setTextCursor(cursor);
+                    syncSource();
+                    resetCursorActivation();
+                    ensureCursorVisible();
+                });
+            }
+        }
         TextColorToolbar::addColorMenu(&menu, this, hasColorableSelection(), [this](MarkdownText::TextColor color) {
             applyColorToSelection(color);
         });

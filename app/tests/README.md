@@ -23,7 +23,7 @@
 | 完整备份 | `workspace_backup` | 打开中的 WAL 数据库、文件类型、图片和状态往返、非法路径、损坏与取消、版本不匹配、替换后重开失败回退、从损坏数据库恢复并重启到主页 |
 | 声明与配置 | `manifest_parser`、`configurable_tools`、`command_identity`、`adapter_example` | 三类目标、中文与空格路径、动态单选和多选过期、重读失败回滚、匿名命令匹配和提醒继承 |
 | 运行和内置工具 | `automation_contract`、`run_coordinator`、`builtin_acceptance`、`tool_copy` | 关闭时取消在途读取，处理控制命令、主动取消、部分成功、超时、错误归属和迟到回传，工具同步不覆盖状态 |
-| 编辑器 | `markdown_edit`、`math_preview`、`heading_text` | 公式 `A^\top A` 和未知命令回退、原文复制、图片清理与着色、真实保存后销毁重开、树折叠、记录与笔记类型切换及无障碍节点映射 |
+| 编辑器 | `markdown_edit`、`math_preview`、`heading_text` | 公式 `A^\top A`、SwiGLU 和未知命令回退、原文复制、粘贴与选区转义还原、列表换行对齐、图片清理与着色、真实保存后销毁重开、树折叠、记录与笔记类型切换及无障碍节点映射 |
 | 文件分页 | `record_pages` | 零页与命名建页、末页新建、改名与确认删除、最小窗口与长页名、拖动页码与取消、跨页草稿与撤销、写入失败整体回滚、重开 |
 | Markdown 文件 | `markdown_transfer` | 空页导入与撤销、非空页只导出当前草稿、相对插图与代码示例、批量导出顺序和重名、错误与取消 |
 | 便携目录 | `install_dir_guard` | 写入检查、保护目录、目标已存在、保留原件和中断清理 |

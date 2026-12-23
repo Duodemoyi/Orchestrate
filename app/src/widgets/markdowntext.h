@@ -95,6 +95,8 @@ ColorEditResult applyTextColor(const QString &source, int start, int end,
 ColorReplaceResult replacePreservingColorTags(const QString &source, int start, int length,
                                               const QString &replacement, bool markdownBlocks = true);
 QString extractSelectionSource(const QString &source, int start, int end, bool markdownBlocks = true);
+// Return only [start, end), using the surrounding document to protect code and formulas.
+QString restoreEscapes(const QString &source, int start, int end);
 QPair<int, int> wordDeleteRange(const QString &source, int position, bool backward, bool markdownBlocks = true);
 int adjustCursorPastColorTag(const QString &source, int position, bool backward);
 void renderPlainColoredLine(QTextDocument &document, const QString &source,

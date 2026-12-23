@@ -83,6 +83,24 @@ private slots:
         QCOMPARE(MathText::spans("\\[\n    x+y\n\\]").size(), 1);
         QCOMPARE(MathText::spans(QString("$x$ ").repeated(1000)).size(), 128);
     }
+    void swigluAndCircledOperators() {
+        const QString mlp = QStringLiteral(R"(\(\text{MLP}(x) = \big(\text{SiLU}(x W_{\text{gate}}^T) \odot (x W_{\text{up}}^T)\big) W_{\text{down}}^T\))");
+        const QString operators = QStringLiteral(R"($\odot$ $\otimes$ $\oplus$ $\ominus$ $\oslash$)");
+        const QString symbols = QStringLiteral("$⊙$ $⊗$ $⊕$ $⊖$ $⊘$");
+        MathPreview renderer(this);
+        QSignalSpy ready(&renderer, &MathPreview::ready);
+        renderer.request(mlp + '\n' + operators + '\n' + symbols + R"( $\unknowncommand{x}$)", 18);
+        QTRY_COMPARE_WITH_TIMEOUT(ready.size(), 1, 8000);
+        const auto &images = renderer.images();
+        QVERIFY(!images.value(mlp).isNull());
+        const auto commands = operators.split(' ');
+        const auto controls = symbols.split(' ');
+        for (int i = 0; i < commands.size(); ++i) {
+            QVERIFY2(!images.value(commands[i]).isNull(), qPrintable(commands[i]));
+            QCOMPARE(images.value(commands[i]), images.value(controls[i]));
+        }
+        QCOMPARE(images.size(), 11);
+    }
     void topRenderingAndMixedFailure() {
         const QString top = QStringLiteral(R"(\(A^\top A\))");
         const QString control = QStringLiteral(R"(\(A^{\mathsf{T}} A\))");

@@ -39,15 +39,15 @@ AtomGit 的 `.gitcode/workflows/ci.yml` 在推送和合并请求时运行无凭�
 已配置构建目录后，可从仓库根目录直接使用以下命令。候选验收需要可交互的 Windows 桌面和 Qt 源码许可文件。
 
 ```powershell
-python app/release.py check v1.6.0
-python app/release.py candidate v1.6.0
+python app/release.py check v1.6.1
+python app/release.py candidate v1.6.1
 ```
 
 `check` 校验当前提交署名、版本和已存在的本地标签。需要提前试用时可运行 `candidate`。它从干净提交执行一轮完整回归（含压力次数）和原生检查，再打包、核实来源并验收真实 ZIP。产物保存在 `dist/<标签>/<提交前12位>/`。两种模式都不创建标签或发布。
 
 直接发布时只需运行下方的 `publish`，它已包含完整验收。可用 `--archive` 复用同一提交的候选 ZIP。压缩合入会改变提交号，正式版须从合入后的提交重新构建。
 
-正式发布前，在最终提交中将变更记录首行对应的“开发中”换成实际日期（YYYY-MM-DD），同步正式版 README，并将已验收改动合入和推送到 `main`。检查变更记录、署名与贡献出处后，使用 `python app/release.py publish v1.6.0`。该命令需要当前仓库的 Git 写权限以及有发布权限的 AtomGit API 令牌。优先读取进程环境中的 `ATOMGIT_TOKEN` 或 `GITCODE_TOKEN`，也可复用当前 HTTPS 仓库的 Git 凭据管理器。不要将凭据写进文件、命令行参数或日志。
+正式发布前，在最终提交中将变更记录首行对应的“开发中”换成实际日期（YYYY-MM-DD），同步正式版 README，并将已验收改动合入和推送到 `main`。检查变更记录、署名与贡献出处后，使用 `python app/release.py publish v1.6.1`。该命令需要当前仓库的 Git 写权限以及有发布权限的 AtomGit API 令牌。优先读取进程环境中的 `ATOMGIT_TOKEN` 或 `GITCODE_TOKEN`，也可复用当前 HTTPS 仓库的 Git 凭据管理器。不要将凭据写进文件、命令行参数或日志。
 
 发布命令重新验收，要求本地和远端主分支、已存在的标签、构建记录及包内提交号一致。它仅为通过验收的提交补建标签，按本版 CHANGELOG 建立预发布，上传 ZIP 和校验文件，核对匿名下载后设为最新正式版，最后检查客户端更新接口。网络中断时用同一提交和同一原包重试。已存在的附件、标签或版本说明与候选不符时停止，禁止覆盖已公开的版本。
 
@@ -56,15 +56,15 @@ python app/release.py candidate v1.6.0
 1. 更新 `app/CMakeLists.txt` 的应用版本和 [CHANGELOG.md](../CHANGELOG.md)，将最新版本置顶。核对 README、数据库 schema 及升级说明。
 2. 运行 `./app/check.ps1 -Mode all`，检查[跳过用例和原生交互](tests/README.md)。提交源码与文档，确认工作树干净。
 3. 从仓库根目录运行 [package.ps1](package.ps1)。可用 `QtRoot`、`MinGWRoot`、`CMakeExe`、`NinjaExe` 和 `QtSourceDir` 指定路径。未指定时优先使用 `QTDIR`（Qt）、`app/build-qt/CMakeCache.txt` 和 PATH，Qt 源码默认在 Qt 版本目录下的 `Src`。`QtSourceDir` 提供 Qt Base 和 SVG 的许可与第三方声明。
-4. 校验真实 ZIP。下面以 v1.6.0 和 schema 15 为例。发布其他版本时替换两个参数。
+4. 校验真实 ZIP。下面以 v1.6.1 和 schema 15 为例。发布其他版本时替换两个参数。
 
 ```powershell
 ./app/package.ps1
-python app/tests/verify_package.py v1.6.0 15
+python app/tests/verify_package.py v1.6.1 15
 if ($LASTEXITCODE -ne 0) { throw '便携包验收失败' }
 ```
 
-脚本从 `git archive HEAD` 构建正式版。默认产物为 `dist/Orchestrate-v1.6.0-windows-x64.zip` 和相邻的 `.zip.sha256`、`.build.json`。包内包含主程序、公式和识字组件、更新器、内置工具、运行库、许可和离线版本历史 `CHANGELOG.md`，以及 `build-info.json` 和 `files.sha256`。候选包使用 `-OutputDir` 指向 `dist/` 下的新目录，校验器用 `--archive` 指定对应 ZIP。不要覆盖同名原件。
+脚本从 `git archive HEAD` 构建正式版。默认产物为 `dist/Orchestrate-v1.6.1-windows-x64.zip` 和相邻的 `.zip.sha256`、`.build.json`。包内包含主程序、公式和识字组件、更新器、内置工具、运行库、许可和离线版本历史 `CHANGELOG.md`，以及 `build-info.json` 和 `files.sha256`。候选包使用 `-OutputDir` 指向 `dist/` 下的新目录，校验器用 `--archive` 指定对应 ZIP。不要覆盖同名原件。
 
 验收脚本核对版本、图标、构建来源、完整文件清单和哈希，在无 SDK 环境检查公式、开场、主页可见、正常退出及数据库结构。默认按当前 HEAD 比对来源，复核历史包时用独立构建记录确认 `--source-commit` 的完整值。
 

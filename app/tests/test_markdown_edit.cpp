@@ -8,6 +8,7 @@
 #include "widgets/textlayoutguard.h"
 #include "ui/theme.h"
 #include "test_skin_fixture.h"
+#include "test_support.h"
 #include <QAbstractTextDocumentLayout>
 #include <QApplication>
 #include <QClipboard>
@@ -43,6 +44,27 @@ private:
         int n = 0; for (auto b = doc->begin(); b.isValid(); b = b.next())
             for (auto i = b.begin(); !i.atEnd(); ++i) if (i.fragment().charFormat().isImageFormat()) ++n;
         return n;
+    }
+    static bool triggerMenuAction(MarkdownEdit *live, const QString &name) {
+        bool found = false;
+        QTimer timer;
+        timer.setSingleShot(true);
+        connect(&timer, &QTimer::timeout, live, [&] {
+            auto *menu = live->findChild<QMenu *>();
+            if (!menu) return;
+            for (auto *item : menu->actions()) {
+                if (item->text() == name && item->isEnabled()) {
+                    found = true;
+                    item->trigger();
+                    break;
+                }
+            }
+            menu->close();
+        });
+        timer.start(0);
+        QContextMenuEvent event(QContextMenuEvent::Keyboard, QPoint(20,20), live->mapToGlobal(QPoint(20,20)));
+        QApplication::sendEvent(live->viewport(), &event);
+        return found;
     }
 private slots:
     void initTestCase() {
@@ -325,6 +347,145 @@ private slots:
         QCOMPARE(images(live->document()), 2); QVERIFY(!math->pending());
         editor.grab().save(QCoreApplication::applicationDirPath() + "/live-math.png");
     }
+    void swigluPasteAndRepair() {
+        const QString escaped = QString::fromUtf8(R"(Attention 完成跨词信息搬运后，每个 Token 互不干扰，各自进入 \*\*SwiGLU\*\* 前馈网络做非线性变换：\
+\
+\\(\text{MLP}(x) = \big(\text{SiLU}(x W\\\_{\text{gate}}^T) \odot (x W\\\_{\text{up}}^T)\big) W\\\_{\text{down}}^T\\)\
+\
+\- \*\*升维摊开（\`up_proj\`：\`1024 → 3072\`）\*\*：把挤在 1024 维残差流里的特征展开到 3 倍宽的高维空间。\
+\- \*\*动态门控（\`gate_proj\` + \`SiLU\` + $\odot$）\*\*：由输入自身生成连续开关，逐元素筛选哪些中间特征放大通过、哪些抑制归零，补齐整层最关键的\*\*非线性表达能力\*\*。\
+\- \*\*降维写回（\`down_proj\`：\`3072 → 1024\`）\*\*：把加工后的特征压回 1024 维，加回残差流。)");
+        const QString clean = QString::fromUtf8(R"(Attention 完成跨词信息搬运后，每个 Token 互不干扰，各自进入 **SwiGLU** 前馈网络做非线性变换：
+
+\(\text{MLP}(x) = \big(\text{SiLU}(x W_{\text{gate}}^T) \odot (x W_{\text{up}}^T)\big) W_{\text{down}}^T\)
+
+- **升维摊开（`up_proj`：`1024 → 3072`）**：把挤在 1024 维残差流里的特征展开到 3 倍宽的高维空间。
+- **动态门控（`gate_proj` + `SiLU` + $\odot$）**：由输入自身生成连续开关，逐元素筛选哪些中间特征放大通过、哪些抑制归零，补齐整层最关键的**非线性表达能力**。
+- **降维写回（`down_proj`：`3072 → 1024`）**：把加工后的特征压回 1024 维，加回残差流。)");
+        HeadingTextEdit editor;
+        editor.resize(860, 470);
+        editor.setTextPointSize(13);
+        editor.show();
+        auto *live = editor.findChild<MarkdownEdit *>();
+        QApplication::clipboard()->setText(escaped);
+        QTest::keyClick(live, Qt::Key_V, Qt::ControlModifier);
+        QCOMPARE(editor.toPlainText(), escaped);
+        live->selectAll();
+        QVERIFY(triggerMenuAction(live, QStringLiteral("还原选区的 Markdown 转义")));
+        QCOMPARE(editor.toPlainText(), clean);
+        QTest::keyClick(live, Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(editor.toPlainText(), escaped);
+        QTest::keyClick(live, Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(editor.toPlainText(), QString());
+
+        QVERIFY(triggerMenuAction(live, QStringLiteral("粘贴并还原 Markdown 转义")));
+        QCOMPARE(editor.toPlainText(), clean);
+        QCOMPARE(QApplication::clipboard()->text(), escaped);
+        editor.setPreviewMode(true);
+        QTRY_COMPARE_WITH_TIMEOUT(images(live->document()), 2, 8000);
+        QCOMPARE(live->toPlainText().count(QStringLiteral("• ")), 3);
+        QVERIFY(!live->toPlainText().contains('\\'));
+        QVERIFY(live->document()->find("SwiGLU").charFormat().fontWeight() >= QFont::Bold);
+        QVERIFY(live->document()->find("up_proj").charFormat().hasProperty(QTextFormat::BackgroundBrush));
+        TestSupport::capture(editor, "swiglu");
+        editor.resize(510, 420);
+        TestSupport::capture(editor, "swiglu-compact");
+        live->selectAll();
+        live->copy();
+        QCOMPARE(QApplication::clipboard()->text(), clean);
+        editor.setPreviewMode(false);
+        QTest::keyClick(live, Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(editor.toPlainText(), QString());
+    }
+    void markdownRepairBoundaries() {
+        const auto restore = [](const QString &s) { return MarkdownText::restoreEscapes(s, 0, s.size()); };
+        const auto protectedText = QStringLiteral(R"(`\*\*literal\*\*` ``\\(x\\)``
+~~~tex
+\- \*\*fenced\*\* \\(x\\)
+~~~
+    \- \*\*indented\*\*
+\$5, $10, \*literal\*, \\server\share\, C:\temp\
+![\*\*alt\*\*](record-image:0123456789abcdef0123456789abcdef.png)
+\(\text{file\_name}\) $\odot$ \[\begin{matrix}a\\[2pt]b\end{matrix}\]
+\\(unclosed\) \*\*unfinished \`unclosed)");
+        QCOMPARE(restore(protectedText), protectedText);
+        const int first = protectedText.indexOf("\\-");
+        const int last = protectedText.indexOf('\n', first);
+        QCOMPARE(MarkdownText::restoreEscapes(protectedText, first, last), protectedText.mid(first, last - first));
+        const auto escaped = QStringLiteral(R"(\*\*路径\*\* C:\work files\notes\
+\*\*共享\*\* \\服务器\share\
+\- \`\*\*keep\*\*\` 和 \\(W\_{i}+\text{up\_proj}\\)
+\\[
+\begin{bmatrix}x & y \\ a & b\end{bmatrix}
+\\])");
+        const auto expected = QStringLiteral(R"(**路径** C:\work files\notes\
+**共享** \\服务器\share\
+- `\*\*keep\*\*` 和 \(W_{i}+\text{up\_proj}\)
+\[
+\begin{bmatrix}x & y \\ a & b\end{bmatrix}
+\])");
+        QCOMPARE(restore(escaped), expected);
+        QCOMPARE(restore(expected), expected);
+        const QString acrossCode = QStringLiteral(R"(\\[
+```tex
+W\\\_{i}
+```
+\\])");
+        QCOMPARE(restore(acrossCode), acrossCode);
+    }
+    void markdownRepairOnlyChangesSelection() {
+        HeadingTextEdit editor;
+        editor.show();
+        auto *live = editor.findChild<MarkdownEdit *>();
+        const auto prefix = QStringLiteral("{color:red}{/color}\n\\- before\n{color:yellow}");
+        const auto suffix = QStringLiteral("{/color}\n\\- after");
+        const auto selection = QStringLiteral(R"(\*\*门控\*\*)");
+        const auto original = prefix + selection + suffix;
+        const auto expected = prefix + QStringLiteral("**门控**") + suffix;
+        editor.setPlainText(original);
+        live->setSourceCursor(prefix.size(), prefix.size() + selection.size());
+        QVERIFY(triggerMenuAction(live, QStringLiteral("还原选区的 Markdown 转义")));
+        QCOMPARE(editor.toPlainText(), expected);
+        QTest::keyClick(live, Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(editor.toPlainText(), original);
+        QTest::keyClick(live, Qt::Key_Y, Qt::ControlModifier);
+        QCOMPARE(editor.toPlainText(), expected);
+
+        editor.setPlainText("```md\n\n```");
+        live->setSourceCursor(6);
+        QApplication::clipboard()->setText(selection);
+        QVERIFY(triggerMenuAction(live, QStringLiteral("粘贴并还原 Markdown 转义")));
+        QCOMPARE(editor.toPlainText(), "```md\n" + selection + "\n```");
+        live->selectAll();
+        QVERIFY(!triggerMenuAction(live, QStringLiteral("还原选区的 Markdown 转义")));
+    }
+    void wrappedMarkdownList() {
+        HeadingTextEdit editor;
+        editor.resize(390, 310);
+        editor.setTextPointSize(13);
+        editor.show();
+        const auto content = QStringLiteral("动态门控根据输入生成连续开关，逐元素筛选中间特征。");
+        editor.setPlainText(QStringLiteral("\\- \\*\\*门控\\*\\* ") + content + "\n12. " + content);
+        auto *live = editor.findChild<MarkdownEdit *>();
+        live->selectAll();
+        QVERIFY(triggerMenuAction(live, QStringLiteral("还原选区的 Markdown 转义")));
+        const auto clean = "- **门控** " + content + "\n12. " + content;
+        QCOMPARE(editor.toPlainText(), clean);
+        editor.setPreviewMode(true);
+        QCoreApplication::processEvents();
+        for (auto block = live->document()->begin(); block.isValid(); block = block.next()) {
+            auto *layout = block.layout();
+            QVERIFY(layout->lineCount() > 1);
+            const auto first = layout->lineAt(0);
+            const auto next = layout->lineAt(1);
+            const int afterMarker = block.text().indexOf(' ') + 1;
+            QVERIFY(qAbs(first.cursorToX(afterMarker) - next.cursorToX(next.textStart())) < 2);
+        }
+        editor.setPreviewMode(false);
+        live->setSourceCursor(0);
+        QCOMPARE(live->document()->firstBlock().blockFormat().textIndent(), 0);
+        QCOMPARE(editor.toPlainText(), clean);
+    }
     void topFormulaSourceCopyAndLiteralExclusions() {
         const QString top = QStringLiteral(R"(\(A^\top A\))");
         const QString control = QStringLiteral(R"(\(A^{\mathsf{T}} A\))");
@@ -456,24 +617,13 @@ A^\top A=
         auto *live = editor.findChild<MarkdownEdit *>();
         const QString original = "before\n\n| head | value |\n| :---: | ---: |\n| item | 12 |\n\nafter";
         editor.setPlainText(original); live->setSourceCursor(original.indexOf("item") + 1);
-        auto action = [live](const QString &name) {
-            QTimer::singleShot(0, [live, name] {
-                auto *menu = live->findChild<QMenu *>();
-                QVERIFY(menu);
-                bool found = false;
-                for (auto *item : menu->actions()) if (item->text() == name) { item->trigger(); found = true; break; }
-                QVERIFY(found); menu->close();
-            });
-            QContextMenuEvent event(QContextMenuEvent::Keyboard, QPoint(20,20), live->mapToGlobal(QPoint(20,20)));
-            QApplication::sendEvent(live->viewport(), &event);
-        };
-        action(QStringLiteral("在右侧插入列"));
+        QVERIFY(triggerMenuAction(live, QStringLiteral("在右侧插入列")));
         QVERIFY(editor.toPlainText().contains("| :---: | --- | ---: |"));
         QCOMPARE(live->textCursor().currentTable()->columns(), 3);
-        action(QStringLiteral("删除当前列")); QCOMPARE(editor.toPlainText(), original);
-        action(QStringLiteral("在下方插入行"));
+        QVERIFY(triggerMenuAction(live, QStringLiteral("删除当前列"))); QCOMPARE(editor.toPlainText(), original);
+        QVERIFY(triggerMenuAction(live, QStringLiteral("在下方插入行")));
         QCOMPARE(live->textCursor().currentTable()->rows(), 3);
-        action(QStringLiteral("删除当前行")); QCOMPARE(editor.toPlainText(), original);
+        QVERIFY(triggerMenuAction(live, QStringLiteral("删除当前行"))); QCOMPARE(editor.toPlainText(), original);
         QTest::keyClick(live, Qt::Key_Z, Qt::ControlModifier);
         QVERIFY(editor.toPlainText().contains("|  |  |"));
         QTest::keyClick(live, Qt::Key_Z, Qt::ControlModifier); QCOMPARE(editor.toPlainText(), original);

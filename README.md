@@ -6,7 +6,7 @@
 
 将下载的 ZIP 包完整解压到可写目录，运行 `Orchestrate.exe`。从其他发布渠道迁入前，请先[备份数据](docs/data-and-updates.md#更新与移动)。
 
-> **v1.6.0 更新**　项目文件分为记录和笔记，可以拖动页码调序、[按页导入导出 Markdown](docs/data-and-updates.md#markdown-导入导出)，也可以右键文件夹批量导出。旧文件默认归为记录。数据库将升级到 schema 15，升级前请[完整备份](docs/data-and-updates.md#完整备份与恢复)并保留原程序。
+> **v1.6.1 更新**　从网页复制的内容多出反斜杠时，可以在粘贴时或选中文字后右键[还原 Markdown 格式](docs/math-preview.md#从网页复制后仍看到星号和反斜杠)。离线公式支持 `\odot`（⊙）等五个运算符，长列表换行后与正文对齐。从 v1.6.0 升级无需迁移数据，更早版本请先[完整备份](docs/data-and-updates.md#完整备份与恢复)。
 
 ## 从主页接着做昨天的事
 
