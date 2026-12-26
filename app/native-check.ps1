@@ -28,7 +28,8 @@ try {
     Invoke-NativeCheck 'automation-contract-test/AutomationContractTest' @('controlDuringBackgroundDoesNotReplaceRun')
     Invoke-NativeCheck 'heading-text-test/HeadingTextTest' @('nativeCaptionRepaint', 'themedTaskNotifications', 'notificationOpensItsOwnTool')
     Invoke-NativeCheck 'home-page-test/HomePageTest' @('optionalFirstRun', 'backupAndRestoreDialogs')
-    Invoke-NativeCheck 'record-pages-test/RecordPagesTest' @('namedPagesAndUndo', 'compactLayoutAndKeyboard', 'failedPageWriteRollsBackWholeRecord')
+    Invoke-NativeCheck 'record-pages-test/RecordPagesTest' @('namedPagesAndUndo', 'pageNameNavigation',
+        'compactLayoutAndKeyboard', 'failedPageWriteRollsBackWholeRecord')
     Invoke-NativeCheck 'markdown-transfer-test/MarkdownTransferTest' @('pageMenuWorksOnOneDraftOnly')
     # CTest already covers decoder limits, frame order and cancellation.
     Invoke-NativeCheck 'startup-splash-test/StartupSplashTest' @('builtInIntro', 'longTextFitsAnimatedAndStaticFinalBounds',

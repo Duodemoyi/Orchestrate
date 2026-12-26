@@ -54,7 +54,7 @@ private:
     PageNameButton *name_;
     QToolButton *previous_;
     QToolButton *next_;
-    QList<QToolButton *> numbers_;
+    QList<PageNameButton *> pageButtons_;
     QToolButton *pressed_ = nullptr;
     QPoint pressPos_;
     QPoint dragPos_;

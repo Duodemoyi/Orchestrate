@@ -27,26 +27,41 @@ constexpr int MaxNameLength = 60;
 
 class RecordBodyPages::PageNameButton final : public QToolButton {
 public:
-    using QToolButton::QToolButton;
+    explicit PageNameButton(QWidget *parent) : QToolButton(parent) {
+        setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+        setFocusPolicy(Qt::StrongFocus);
+        UiTheme::setRole(this, "quiet");
+    }
     void setName(const QString &name) {
+        if (fullName_ == name) return;
         fullName_ = name;
-        setToolTip(QStringLiteral("<qt>%1 · 修改页名</qt>").arg(name.toHtmlEscaped()));
-        setAccessibleName(QStringLiteral("修改页名，%1").arg(name));
         updateText();
         updateGeometry();
     }
     QSize sizeHint() const override {
-        return {qBound(42, fontMetrics().horizontalAdvance(fullName_) + 18, 260), 34};
+        const auto minimum = minimumSizeHint();
+        return {qBound(minimum.width(), labelMetrics().horizontalAdvance(fullName_) + 20,
+                       isCheckable() ? 180 : 260), minimum.height()};
     }
-    QSize minimumSizeHint() const override { return {42, 34}; }
+    QSize minimumSizeHint() const override { return isCheckable() ? QSize(56, 32) : QSize(42, 34); }
 protected:
     void resizeEvent(QResizeEvent *event) override {
         QToolButton::resizeEvent(event);
         updateText();
     }
+    void changeEvent(QEvent *event) override {
+        QToolButton::changeEvent(event);
+        if (event->type() == QEvent::FontChange) updateText();
+    }
 private:
+    QFontMetrics labelMetrics() const {
+        // Reserve the checked weight even on inactive pages so switching keeps the labels in place.
+        auto labelFont = font();
+        if (isCheckable()) labelFont.setWeight(QFont::DemiBold);
+        return QFontMetrics(labelFont);
+    }
     void updateText() {
-        setText(fontMetrics().elidedText(fullName_, Qt::ElideRight, qMax(10, width() - 16)).replace('&', "&&"));
+        setText(labelMetrics().elidedText(fullName_, Qt::ElideRight, qMax(10, width() - 12)).replace('&', "&&"));
     }
     QString fullName_;
 };
@@ -106,9 +121,6 @@ RecordBodyPages::RecordBodyPages(AppDatabase *database, RecordImageStore *images
     UiTheme::setRole(separator, "muted");
     path->addWidget(separator);
     name_->setObjectName("recordPageName");
-    name_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
-    name_->setFocusPolicy(Qt::StrongFocus);
-    UiTheme::setRole(name_, "quiet");
     path->addWidget(name_);
     connect(name_, &QToolButton::clicked, this, [this] { editName(false); });
 
@@ -139,7 +151,7 @@ RecordBodyPages::RecordBodyPages(AppDatabase *database, RecordImageStore *images
     menu->addSeparator();
     menu->addAction(UiTheme::icon("plus"), QStringLiteral("新建页"), this, [this] { editName(true); });
 
-    auto button = [this, header](const char *id) {
+    auto arrow = [this, header](const char *id) {
         auto *b = new QToolButton(header);
         b->setObjectName(id);
         b->setFixedSize(32, 32);
@@ -149,17 +161,20 @@ RecordBodyPages::RecordBodyPages(AppDatabase *database, RecordImageStore *images
         header->actions()->addWidget(b);
         return b;
     };
-    previous_ = button("recordPreviousPage");
+    previous_ = arrow("recordPreviousPage");
     previous_->setIcon(UiTheme::icon("chevron-left"));
     previous_->setAccessibleName(QStringLiteral("上一页"));
     connect(previous_, &QToolButton::clicked, this, [this] { selectPage(current_ - 1); });
     for (int i = 0; i < 4; ++i) {
-        auto *b = button("recordPageNumber");
+        auto *b = new PageNameButton(header);
+        b->setObjectName("recordPageNumber");
         b->setCheckable(true);
-        numbers_.append(b);
+        b->installEventFilter(this);
+        header->actions()->addWidget(b);
+        pageButtons_.append(b);
         connect(b, &QToolButton::clicked, this, [this, b] { selectPage(b->property("page").toInt()); });
     }
-    next_ = button("recordNextPage");
+    next_ = arrow("recordNextPage");
     connect(next_, &QToolButton::clicked, this, &RecordBodyPages::nextPage);
     dropLine_->setObjectName("pageDropLine");
     dropLine_->setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -338,24 +353,29 @@ void RecordBodyPages::updateNavigation()
     path_->setVisible(count > 0);
     previous_->setVisible(count > 0);
     next_->setVisible(count > 0);
-    const int visible = qMin(count, width() < 620 ? 2 : 4);
+    // At the editor minimum two names fit alongside the title, page menu and save status.
+    const int capacity = qBound(2, 2 + (width() - 560) / 80, int(pageButtons_.size()));
+    const int visible = qMin(count, capacity);
     const int first = qBound(0, dragFrom_ >= 0 ? dragFirst_ : current_ - (visible - 1) / 2, count - visible);
-    for (int i = 0; i < numbers_.size(); ++i) {
-        auto *b = numbers_.at(i);
+    for (int i = 0; i < pageButtons_.size(); ++i) {
+        auto *b = pageButtons_.at(i);
         b->setVisible(i < visible);
         if (i >= visible) continue;
         const int page = first + i;
-        b->setText(QString::number(page + 1));
-        b->setFixedWidth(qMax(32, b->fontMetrics().horizontalAdvance(b->text()) + 12));
+        const auto &label = pages_.at(page).name;
+        b->setName(label);
         b->setProperty("page", page);
-        b->setToolTip(QStringLiteral("<qt>%1<br>拖动页码调整顺序，停在箭头上可滚动<br>"
+        b->setToolTip(QStringLiteral("<qt>第 %1 页 · %2<br>拖动页名调整顺序，停在箭头上可滚动<br>"
                                      "Ctrl+Shift+PageUp / PageDown 移动当前页</qt>")
-                          .arg(pages_.at(page).name.toHtmlEscaped()));
-        b->setAccessibleName(QStringLiteral("第 %1 页，%2").arg(page + 1).arg(pages_.at(page).name));
+                          .arg(page + 1).arg(label.toHtmlEscaped()));
+        b->setAccessibleName(QStringLiteral("第 %1 页，%2").arg(page + 1).arg(label));
         b->setChecked(page == current_);
     }
     if (!count) return;
-    name_->setName(pages_.at(current_).name);
+    const auto &currentName = pages_.at(current_).name;
+    name_->setName(currentName);
+    name_->setToolTip(QStringLiteral("<qt>%1 · 修改页名</qt>").arg(currentName.toHtmlEscaped()));
+    name_->setAccessibleName(QStringLiteral("修改页名，%1").arg(currentName));
     previous_->setEnabled(current_ > 0);
     previous_->setToolTip(current_ ? QStringLiteral("上一页（Ctrl+PageUp）") : QStringLiteral("已经是第一页"));
     const bool last = current_ == count - 1;
@@ -391,13 +411,13 @@ int RecordBodyPages::dragTarget(const QPoint &global)
     };
     int step = 0;
     if (over(previous_)) {
-        target = numbers_.first();
+        target = pageButtons_.first();
         if (dragFirst_ > 0) step = -1;
     } else if (over(next_)) {
-        for (auto *b : numbers_) if (!b->isHidden()) target = b;
+        for (auto *b : pageButtons_) if (!b->isHidden()) target = b;
         if (target && target->property("page").toInt() + 1 < pages_.size()) step = 1;
     } else {
-        for (auto *b : numbers_) if (over(b)) { target = b; break; }
+        for (auto *b : pageButtons_) if (over(b)) { target = b; break; }
     }
     if (step != scrollStep_) {
         scrollStep_ = step;
@@ -425,7 +445,13 @@ void RecordBodyPages::endDrag()
     scrollTimer_->stop();
     scrollStep_ = 0;
     dropLine_->hide();
-    if (std::exchange(dragFrom_, -1) >= 0) updateNavigation();
+    if (std::exchange(dragFrom_, -1) >= 0) {
+        for (auto *b : pageButtons_) {
+            b->setMinimumWidth(0);
+            b->setMaximumWidth(QWIDGETSIZE_MAX);
+        }
+        updateNavigation();
+    }
 }
 
 bool RecordBodyPages::eventFilter(QObject *object, QEvent *event)
@@ -433,7 +459,7 @@ bool RecordBodyPages::eventFilter(QObject *object, QEvent *event)
     if (event->type() == QEvent::MouseButtonPress && pages_.size() > 1) {
         auto *button = qobject_cast<QToolButton *>(object);
         auto *mouse = static_cast<QMouseEvent *>(event);
-        if (numbers_.contains(button) && mouse->button() == Qt::LeftButton) {
+        if (button && button->isCheckable() && mouse->button() == Qt::LeftButton) {
             pressed_ = button;
             pressPos_ = mouse->globalPosition().toPoint();
             button->setFocus(Qt::MouseFocusReason);
@@ -448,7 +474,9 @@ bool RecordBodyPages::eventFilter(QObject *object, QEvent *event)
             if (!(mouse->buttons() & Qt::LeftButton)) { endDrag(); return true; }
             if (dragFrom_ < 0 && (pos - pressPos_).manhattanLength() >= QApplication::startDragDistance()) {
                 dragFrom_ = pressed_->property("page").toInt();
-                dragFirst_ = numbers_.first()->property("page").toInt();
+                dragFirst_ = pageButtons_.first()->property("page").toInt();
+                // Keep the hovered arrow and drop positions stationary as different names scroll past.
+                for (auto *b : pageButtons_) if (!b->isHidden()) b->setFixedWidth(b->width());
                 pressed_->setDown(false);
                 pressed_->setCursor(Qt::ClosedHandCursor);
             }

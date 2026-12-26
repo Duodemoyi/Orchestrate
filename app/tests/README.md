@@ -24,7 +24,7 @@
 | 声明与配置 | `manifest_parser`、`configurable_tools`、`command_identity`、`adapter_example` | 三类目标、中文与空格路径、动态单选和多选过期、重读失败回滚、匿名命令匹配和提醒继承 |
 | 运行和内置工具 | `automation_contract`、`run_coordinator`、`builtin_acceptance`、`tool_copy` | 关闭时取消在途读取，处理控制命令、主动取消、部分成功、超时、错误归属和迟到回传，工具同步不覆盖状态 |
 | 编辑器 | `markdown_edit`、`math_preview`、`heading_text` | 公式 `A^\top A`、SwiGLU 和未知命令回退、原文复制、粘贴与选区转义还原、列表换行对齐、图片清理与着色、真实保存后销毁重开、树折叠、记录与笔记类型切换及无障碍节点映射 |
-| 文件分页 | `record_pages` | 零页与命名建页、末页新建、改名与确认删除、最小窗口与长页名、拖动页码与取消、跨页草稿与撤销、写入失败整体回滚、重开 |
+| 文件分页 | `record_pages` | 零页与命名建页、末页新建、改名与确认删除、按页名切换、同名页与特殊字符、窄窗口省略与全名提示、拖动调序与取消、跨页草稿与撤销、写入失败整体回滚、重开 |
 | Markdown 文件 | `markdown_transfer` | 空页导入与撤销、非空页只导出当前草稿、相对插图与代码示例、批量导出顺序和重名、错误与取消 |
 | 便携目录 | `install_dir_guard` | 写入检查、保护目录、目标已存在、保留原件和中断清理 |
 | 导航和 Git | `workspace_navigation`、`git_history` | 草稿与撤销、分离收回、主题切换与写入失败、只读差异、分页和取消 |
@@ -54,7 +54,7 @@
 
 ## 原生与可选检查
 
-在独立 Windows 桌面运行 [`./app/native-check.ps1`](../native-check.ps1)，串行补测标题栏重绘、弹窗、页码拖动与键盘操作、单页 Markdown 菜单、开场显示与焦点、托盘恢复等。等 CTest 结束后再运行，避免共用测试目录。解码边界和帧顺序由 CTest 检查。
+在独立 Windows 桌面运行 [`./app/native-check.ps1`](../native-check.ps1)，串行补测标题栏重绘、弹窗、页名显示、拖动调序与键盘操作、单页 Markdown 菜单、开场显示与焦点、托盘恢复等。等 CTest 结束后再运行，避免共用测试目录。解码边界和帧顺序由 CTest 检查。
 
 `global_shortcut` 在独立 Windows 桌面用空闲组合键和 `WM_HOTKEY` 检查仅托盘启动、快捷浮窗、主窗销毁和尺寸恢复。用 Windows 系统命令最大化窗口，反复收起并重建窗口后，核对 Qt 与 Windows 的最大化状态，以及还原后的位置和大小。`clipboard` 通过离屏剪贴板检查无主窗时的监听、取用和识字结果。`workspace_navigation` 检查主页按需加载、快捷键收起 4 秒后的自动回收、打开编辑页时其他模块的释放与筛选恢复、草稿与撤销、后台进程完成和提醒跳转。
 

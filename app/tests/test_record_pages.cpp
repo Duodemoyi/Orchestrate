@@ -13,6 +13,7 @@
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QTest>
@@ -93,6 +94,8 @@ private slots:
         QVERIFY(!dialog->findChild<QWidget *>("recordSectionTabs"));
         QVERIFY(!dialog->findChild<QPushButton *>("insertRecordImageButton"));
         QVERIFY(first->isVisible() && !next->isVisible() && !pages->currentEditor());
+        const auto buttons = dialog->findChildren<QToolButton *>("recordPageNumber");
+        for (auto *button : buttons) QVERIFY(!button->isVisible());
         QVERIFY(status->isHidden());
         first->setFocus();
         TestSupport::capture(workspace, "empty");
@@ -105,6 +108,7 @@ private slots:
         QTest::keyClick(first, Qt::Key_Return);
         QCOMPARE(pages->pages().size(), 1);
         QCOMPARE(pages->pages().first().name, QStringLiteral("栈与堆"));
+        QTRY_COMPARE(buttons.first()->text(), QStringLiteral("栈与堆"));
         QVERIFY(!prev->isEnabled() && next->isEnabled());
         auto *one = pages->currentEditor();
         auto *source = one->findChild<QPlainTextEdit *>("headingSource");
@@ -130,6 +134,7 @@ private slots:
         namePrompt(QStringLiteral("栈和堆"));
         name->click();
         QCOMPARE(pages->pages().first().name, QStringLiteral("栈和堆"));
+        QTRY_COMPARE(buttons.first()->text(), QStringLiteral("栈和堆"));
         auto entries = more->menu()->actions();
         QCOMPARE(entries.last()->text(), QStringLiteral("新建页"));
         namePrompt(QStringLiteral("多线程"));
@@ -152,6 +157,8 @@ private slots:
         answer(QMessageBox::Yes);
         entries.at(1)->trigger();
         QCOMPARE(pages->pages().size(), 2);
+        QTRY_COMPARE(buttons.at(1)->text(), QStringLiteral("多线程"));
+        QVERIFY(buttons.at(1)->isChecked() && !buttons.at(2)->isVisible());
         pages->currentEditor()->setPlainText("edited after removal");
         QCOMPARE(pages->pages().last().content, QString("edited after removal"));
         QCOMPARE(pages->pages().first(), stored.pages.first());
@@ -167,6 +174,7 @@ private slots:
             entries.at(1)->trigger();
         }
         QVERIFY(first->isVisible() && !pages->currentEditor() && !next->isVisible());
+        for (auto *button : buttons) QVERIFY(!button->isVisible());
         answer(QMessageBox::Save);
         close->click();
         QVERIFY(workspace.currentKey().isEmpty());
@@ -175,6 +183,81 @@ private slots:
         QCOMPARE(reopened.title, stored.title);
         QVERIFY(reopened.pages.isEmpty());
         QVERIFY(db_.deleteWorkRecord(stored.id));
+    }
+
+    void pageNameNavigation()
+    {
+        const auto restore = qScopeGuard([palette = UiTheme::paletteId(), layout = UiTheme::layoutId()] {
+            UiTheme::apply(*qApp, palette, layout);
+        });
+        AppDatabase::WorkRecord draft;
+        draft.projectId = project_;
+        draft.kind = AppDatabase::FileKind::Note;
+        draft.title = QStringLiteral("推理服务");
+        draft.pages = {{"config.py", "config"}, {"model_runner.py", "model"}, {"sampling.py", "sample"}};
+        CollaborationRecordDialog dialog(&db_, draft);
+        auto *pages = dialog.findChild<RecordBodyPages *>();
+        dialog.resize(1100, 500);
+        dialog.show();
+        dialog.activateWindow();
+        QTRY_VERIFY(dialog.isActiveWindow());
+        pages->currentEditor()->setFocus();
+        QCoreApplication::processEvents();
+        auto *header = dialog.findChild<QWidget *>("contentHeader");
+        auto *name = dialog.findChild<QToolButton *>("recordPageName");
+        const auto buttons = dialog.findChildren<QToolButton *>("recordPageNumber");
+        QVERIFY(header && pages && name && buttons.size() == 4);
+        TestSupport::capture(*header, "page-names");
+        for (int i = 0; i < 3; ++i) {
+            QVERIFY(buttons.at(i)->isVisible());
+            QCOMPARE(buttons.at(i)->text(), draft.pages.at(i).name);
+            QCOMPARE(buttons.at(i)->isChecked(), i == 0);
+        }
+        QVERIFY(!buttons.last()->isVisible());
+        auto *first = pages->currentEditor();
+        QTest::mouseClick(buttons.at(1), Qt::LeftButton);
+        QCOMPARE(pages->currentEditor()->toPlainText(), QString("model"));
+        QVERIFY(buttons.at(1)->isChecked() && !buttons.first()->isChecked());
+        QVERIFY(!dialog.dirty());
+        namePrompt("A&B <C>");
+        name->click();
+        QCoreApplication::processEvents();
+        QCOMPARE(buttons.at(1)->text(), QString("A&&B <C>"));
+        QVERIFY(buttons.at(1)->shortcut().isEmpty());
+        QVERIFY(buttons.at(1)->toolTip().contains("A&amp;B &lt;C&gt;"));
+        QVERIFY(buttons.at(1)->accessibleName().contains("A&B <C>"));
+        const QString longName = QStringLiteral("批量推理的配置、显存预算与调度策略");
+        namePrompt(longName);
+        name->click();
+        QCoreApplication::processEvents();
+        auto *current = buttons.at(1);
+        QVERIFY(current->text().endsWith(QChar(0x2026)));
+        QVERIFY(current->toolTip().contains(longName));
+        QVERIFY(current->accessibleName().contains(longName));
+        const auto wide = current->text();
+        TestSupport::capture(*header, "page-names-long");
+        UiTheme::apply(*qApp, "mist", "compact");
+        dialog.resize(560, 400);
+        QCoreApplication::processEvents();
+        QCOMPARE(dialog.width(), 560);
+        auto *narrow = buttons.first();
+        QVERIFY(narrow->isVisible() && narrow->isChecked());
+        QCOMPARE(narrow->property("page").toInt(), 1);
+        QVERIFY(narrow->text().endsWith(QChar(0x2026)));
+        QVERIFY(narrow->text().size() > 2 && narrow->text().size() < wide.size());
+        QCOMPARE(pages->pages().at(1).name, longName);
+        TestSupport::capture(*header, "page-names-compact");
+        dialog.resize(1100, 500);
+        QCoreApplication::processEvents();
+        QCOMPARE(current->text(), wide);
+        namePrompt("config.py");
+        name->click();
+        QCoreApplication::processEvents();
+        QCOMPARE(current->text(), buttons.first()->text());
+        QTest::mouseClick(buttons.first(), Qt::LeftButton);
+        QCOMPARE(pages->currentEditor(), first);
+        QTest::mouseClick(current, Qt::LeftButton);
+        QCOMPARE(pages->currentEditor()->toPlainText(), QString("model"));
     }
 
     void compactLayoutAndKeyboard()
@@ -206,35 +289,64 @@ private slots:
             QCOMPARE(pages->currentEditor()->toPlainText(), draft.pages.at(i).content);
         }
         QVERIFY(!dialog.dirty());
+        const auto buttons = dialog.findChildren<QToolButton *>("recordPageNumber");
+        auto *prev = dialog.findChild<QToolButton *>("recordPreviousPage");
+        auto *scroll = pages->findChild<QTimer *>(QString(), Qt::FindDirectChildrenOnly);
+        QVERIFY(scroll);
+        // Scrolling a long name out of view must not move the arrow away from the pointer.
+        QCoreApplication::processEvents();
+        const auto original = buttons.last()->geometry();
+        const auto arrow = prev->geometry();
+        const auto left = buttons.last()->mapFromGlobal(prev->mapToGlobal(prev->rect().center()));
+        QTest::mousePress(buttons.last(), Qt::LeftButton);
+        QTest::mouseMove(buttons.last(), left);
+        QVERIFY(scroll->isActive());
+        QVERIFY(QMetaObject::invokeMethod(scroll, "timeout"));
+        QCoreApplication::processEvents();
+        QCOMPARE(buttons.first()->property("page").toInt(), 0);
+        QCOMPARE(prev->geometry(), arrow);
+        QCOMPARE(buttons.last()->geometry(), original);
+        QTest::keyClick(buttons.last(), Qt::Key_Escape);
+        QTest::mouseRelease(buttons.last(), Qt::LeftButton, Qt::NoModifier, left);
+        QVERIFY(!dialog.dirty() && buttons.last()->isChecked());
+
         auto *title = dialog.findChild<StyledTitleEdit *>("workRecordTitle");
         title->setText(QString(150, u'长'));
-        dialog.resize(560, 400);
-        QCoreApplication::processEvents();
         auto *close = dialog.findChild<QPushButton *>("contentClose");
         auto *name = dialog.findChild<QToolButton *>("recordPageName");
+        for (int width : {960, 720, 640, 560}) {
+            dialog.resize(width, 400);
+            QCoreApplication::processEvents();
+            QCOMPARE(dialog.width(), width);
+            QVERIFY(close->mapTo(&dialog, close->rect().topRight()).x() < dialog.width());
+            QVERIFY(title->mapTo(&dialog, title->rect().topRight()).x() < name->mapTo(&dialog, QPoint()).x());
+            QVERIFY(status->isVisible() && close->isVisible());
+            QToolButton *active = nullptr;
+            for (auto *button : buttons) {
+                if (!button->isVisible()) continue;
+                QVERIFY(button->text().size() > 1);
+                if (button->isChecked()) active = button;
+            }
+            QVERIFY(active && active->text().endsWith(QChar(0x2026)));
+            QVERIFY(active->toolTip().contains(draft.pages.last().name));
+        }
         QVERIFY(name->toolTip().contains(draft.pages.last().name));
-        QVERIFY(close->mapTo(&dialog, close->rect().topRight()).x() < dialog.width());
-        QVERIFY(title->mapTo(&dialog, title->rect().topRight()).x() < name->mapTo(&dialog, QPoint()).x());
         TestSupport::capture(dialog, "narrow");
         QTest::keyClick(pages->currentEditor(), Qt::Key_PageUp, Qt::ControlModifier);
         QCOMPARE(pages->currentEditor()->toPlainText(), QString("fourth"));
         auto *active = pages->currentEditor();
         QTest::keyClick(active, Qt::Key_PageDown, Qt::ControlModifier | Qt::ShiftModifier);
         QCOMPARE(pages->pages().last().content, QString("fourth"));
-        auto numbers = dialog.findChildren<QToolButton *>("recordPageNumber");
-        auto *last = numbers.at(1);
-        QVERIFY(last->isChecked() && !numbers.at(2)->isVisible());
-        auto *prev = dialog.findChild<QToolButton *>("recordPreviousPage");
+        auto *last = buttons.at(1);
+        QVERIFY(last->isChecked() && !buttons.at(2)->isVisible());
         const auto hover = last->mapFromGlobal(prev->mapToGlobal(prev->rect().center()));
         QTest::mousePress(last, Qt::LeftButton);
         QTest::mouseMove(last, hover);
         // Wait for the first scroll, then drive the same timer without extra real-time delays.
-        QTRY_VERIFY_WITH_TIMEOUT(numbers.first()->property("page").toInt() < 3, 2000);
-        auto *scroll = pages->findChild<QTimer *>(QString(), Qt::FindDirectChildrenOnly);
-        QVERIFY(scroll);
+        QTRY_VERIFY_WITH_TIMEOUT(buttons.first()->property("page").toInt() < 3, 2000);
         for (int i = 0; i < 2 && scroll->isActive(); ++i)
             QVERIFY(QMetaObject::invokeMethod(scroll, "timeout"));
-        QCOMPARE(numbers.first()->property("page").toInt(), 0);
+        QCOMPARE(buttons.first()->property("page").toInt(), 0);
         QVERIFY(!scroll->isActive());
         QTest::mouseRelease(last, Qt::LeftButton, Qt::NoModifier, hover);
         QCOMPARE(pages->pages().first().content, QString("fourth"));
