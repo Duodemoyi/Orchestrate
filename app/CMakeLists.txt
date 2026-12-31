@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(Orchestrate VERSION 1.6.2 LANGUAGES CXX)
+project(Orchestrate VERSION 1.6.3 LANGUAGES CXX)
 
 option(ORCHESTRATE_DEV_BUILD "Use the development executable and display name" ON)
 if(ORCHESTRATE_DEV_BUILD)
@@ -189,7 +189,7 @@ target_include_directories(OrchestrateApplication PUBLIC
 if (WIN32)
     add_dependencies(OrchestrateApplication OrchestrateOcr)
     target_sources(OrchestrateApplication PRIVATE src/platform/portablelauncher.cpp src/platform/portablelauncher.h)
-    target_link_libraries(OrchestrateApplication PRIVATE ole32 shell32 uuid)
+    target_link_libraries(OrchestrateApplication PRIVATE dwmapi ole32 shell32 uuid)
 endif()
 
 qt_add_executable(Orchestrate WIN32 src/main.cpp)

@@ -8,6 +8,7 @@
 #include "clipboard/clipboardmonitor.h"
 #include "clipboard/quickclipboard.h"
 #include "ocr/screenocr.h"
+#include "platform/clipboardpaste.h"
 #include "platform/globalshortcut.h"
 #include "pages/clipboardpage.h"
 #include "ui/theme.h"
@@ -782,7 +783,6 @@ private slots:
         QVERIFY(QTest::qWaitForWindowExposed(&fixture));
         QApplication::clipboard()->setText("before");
         QSignalSpy recognized(ocr, &ScreenOcr::recognized);
-        disconnect(ocr, &ScreenOcr::failed, &window, nullptr);
         QSignalSpy failed(ocr, &ScreenOcr::failed);
         emit shortcut->activated();
         QTRY_VERIFY(ocr->selecting());
@@ -2019,6 +2019,122 @@ private slots:
             overflow.grab().save(qApp->applicationDirPath()+"/artifacts/clipboard-tabs-overflow-last.png");
             qInfo() << "Clipboard overflow tabs" << overflowTabs->count() << "last tab rectangle" << overflowTabs->tabRect(overflowTabs->currentIndex());
         }
+    }
+
+    void pasteOnUseFallbackStaysSilentOnDoubleClickAndQuickPicker() {
+        QVERIFY(db->setSetting("global_shortcut_enabled", "false"));
+        QVERIFY(db->setSetting("clipboard.paste_on_use", "true"));
+        QVERIFY(db->setSetting("quick_clipboard_enabled", "true"));
+        int tab = 0;
+        QVERIFY(db->addClipboardTab(QStringLiteral("常用命令"), &tab, &error));
+        auto entry = item(QStringLiteral("git status --short"), tab);
+        entry.title = QStringLiteral("检查状态");
+        QVERIFY(db->saveClipboardItem(&entry, &error));
+
+        MainWindow window;
+        QVERIFY(window.ready());
+        window.show();
+        auto *page = window.findChild<ClipboardPage *>();
+        QVERIFY(page && page->pasteOnUse());
+        QPushButton *nav = nullptr;
+        for (auto *button : window.findChildren<QPushButton *>("navButton"))
+            if (button->text() == QStringLiteral("剪贴板")) nav = button;
+        QVERIFY(nav);
+        nav->click();
+
+        auto *tabs = page->findChild<QTabBar *>("clipboardTabs");
+        auto *items = page->findChild<QTreeWidget *>("clipboardItems");
+        auto *status = page->findChild<QLabel *>("clipboardStatus");
+        QVERIFY(tabs && items && status);
+        for (int i = 0; i < tabs->count(); ++i)
+            if (tabs->tabData(i).toInt() == tab) { tabs->setCurrentIndex(i); break; }
+        select(items, entry.id);
+        QVERIFY(items->currentItem());
+        items->scrollToItem(items->currentItem());
+        QCoreApplication::processEvents();
+
+        QSignalSpy hidden(page, &ClipboardPage::hideRequested);
+        const QPoint center = items->visualItemRect(items->currentItem()).center();
+        QTest::mouseClick(items->viewport(), Qt::LeftButton, Qt::NoModifier, center);
+        QTest::mouseDClick(items->viewport(), Qt::LeftButton, Qt::NoModifier, center);
+        QTRY_COMPARE(hidden.size(), 1);
+        QCOMPARE(hidden.first().first().toBool(), true);
+        QTRY_VERIFY(!window.isVisible());
+        QCOMPARE(QApplication::clipboard()->text(), entry.text);
+        QVERIFY2(!status->isVisible() && status->text().isEmpty(), qPrintable(status->text()));
+        QVERIFY(!QApplication::activeModalWidget());
+
+        // Numpad Enter in ClipboardPage also copies silently and hides.
+        QApplication::clipboard()->setText(QStringLiteral("before-numpad-enter"));
+        window.showMainWindow();
+        if (QApplication::platformName() == "offscreen" && QApplication::activeWindow() != &window) {
+            QWidget activationBridge;
+            activationBridge.show();
+            activationBridge.activateWindow();
+            QCoreApplication::processEvents();
+            window.activateWindow();
+        }
+        QTRY_VERIFY(window.isVisible());
+        items->setFocus();
+        QTRY_VERIFY(items->hasFocus());
+        QTest::keyClick(items, Qt::Key_Enter);
+        QTRY_COMPARE(hidden.size(), 2);
+        QTRY_VERIFY(!window.isVisible());
+        QCOMPARE(QApplication::clipboard()->text(), entry.text);
+        QVERIFY2(!status->isVisible() && status->text().isEmpty(), qPrintable(status->text()));
+
+        // Quick clipboard shares finishClipboardUse and must also fall back silently.
+        QApplication::clipboard()->setText(QStringLiteral("stale"));
+        auto *shortcut = window.findChild<GlobalShortcut *>("quickClipboard");
+        QVERIFY(shortcut);
+        emit shortcut->activated();
+        QuickClipboard *picker = nullptr;
+        for (auto *top : QApplication::topLevelWidgets())
+            if ((picker = qobject_cast<QuickClipboard *>(top))) break;
+        QVERIFY(picker && picker->isVisible());
+        auto *list = picker->findChild<QListWidget *>();
+        QVERIFY(list);
+        QTRY_VERIFY(list->hasFocus());
+        QTest::keyClick(list, Qt::Key_Tab);
+        QCOMPARE(picker->currentTabName(), QStringLiteral("常用命令"));
+        QCOMPARE(list->count(), 1);
+        emit list->itemClicked(list->item(0));
+        QTRY_VERIFY(!picker->isVisible());
+        QCOMPARE(QApplication::clipboard()->text(), entry.text);
+        QVERIFY2(!status->isVisible() && status->text().isEmpty(), qPrintable(status->text()));
+
+        // Shell overlays, Win11 24H2 shell hosts and popup menus must not replace external paste targets.
+        for (const auto *ignored : {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
+                                    "NotifyIconOverflowWindow", "TopLevelWindowForOverflowXamlIsland",
+                                    "TaskListThumbnailWnd", "MultitaskingViewFrame",
+                                    "XamlExplorerHostIslandWindow", "Shell_InputSwitchTopLevelWindow",
+                                    "ForegroundStaging", "ControlCenterWindow", "#32768"}) {
+            QVERIFY2(ClipboardPaste::isIgnoredWindowClass(QString::fromLatin1(ignored)), ignored);
+            QVERIFY2(ClipboardPaste::isIgnoredTargetWindow(QString::fromLatin1(ignored), QStringLiteral("explorer.exe")), ignored);
+        }
+        for (const auto *realApp : {"Chrome_WidgetWin_1", "Notepad", "ApplicationFrameWindow",
+                                    "CASCADIA_HOSTING_WINDOW_CLASS", "CabinetWClass"}) {
+            QVERIFY2(!ClipboardPaste::isIgnoredWindowClass(QString::fromLatin1(realApp)), realApp);
+        }
+        for (const auto *shellHost : {"ShellHost.exe", "ShellExperienceHost.exe", "StartMenuExperienceHost.exe",
+                                      "SearchHost.exe", "SearchApp.exe", "SearchUI.exe",
+                                      "TextInputHost.exe", "LockApp.exe", "ScreenClippingHost.exe"}) {
+            QVERIFY2(ClipboardPaste::isIgnoredShellHostProcess(QString::fromLatin1(shellHost)), shellHost);
+            QVERIFY2(ClipboardPaste::isIgnoredTargetWindow(QStringLiteral("WinUIDesktopWin32WindowClass"),
+                                                           QString::fromLatin1(shellHost)), shellHost);
+        }
+        QVERIFY(!ClipboardPaste::isIgnoredShellHostProcess(QString()));
+        QVERIFY(!ClipboardPaste::isIgnoredShellHostProcess(QStringLiteral("explorer.exe")));
+        QVERIFY(!ClipboardPaste::isIgnoredShellHostProcess(QStringLiteral("MyEditor.exe")));
+        // File Explorer, normal WinUI 3 apps, and inaccessible elevated normal windows stay valid targets.
+        QVERIFY(!ClipboardPaste::isIgnoredTargetWindow(QStringLiteral("CabinetWClass"), QStringLiteral("explorer.exe")));
+        QVERIFY(!ClipboardPaste::isIgnoredTargetWindow(QStringLiteral("WinUIDesktopWin32WindowClass"), QStringLiteral("MyWinUIApp.exe")));
+        QVERIFY(!ClipboardPaste::isIgnoredTargetWindow(QStringLiteral("Notepad"), QString()));
+        // Explorer flyouts and inaccessible system CoreWindows are ignored.
+        QVERIFY(ClipboardPaste::isIgnoredTargetWindow(QStringLiteral("Windows.UI.Core.CoreWindow"), QStringLiteral("explorer.exe")));
+        QVERIFY(ClipboardPaste::isIgnoredTargetWindow(QStringLiteral("Xaml_WindowedPopupClass"), QStringLiteral("explorer.exe")));
+        QVERIFY(ClipboardPaste::isIgnoredTargetWindow(QStringLiteral("WinUIDesktopWin32WindowClass"), QStringLiteral("explorer.exe")));
+        QVERIFY(ClipboardPaste::isIgnoredTargetWindow(QStringLiteral("Windows.UI.Core.CoreWindow"), QString()));
     }
 };
 

@@ -1,9 +1,15 @@
 #include "mainwindow.h"
 #include "clipboard/clipboardcontent.h"
 #include "clipboard/clipboardmonitor.h"
+#include "pages/clipboardpage.h"
 #include "pages/homepage.h"
+#include <QClipboard>
+#include <QLabel>
 #include <QListWidget>
+#include <QPushButton>
 #include <QSystemTrayIcon>
+#include <QTabBar>
+#include <QTreeWidget>
 #include "clipboard/quickclipboard.h"
 #include "data/appdatabase.h"
 #include "platform/globalshortcut.h"
@@ -363,6 +369,66 @@ private slots:
         QVERIFY(PostThreadMessageW(GetCurrentThreadId(), WM_HOTKEY, ocr.id_, MAKELPARAM(MOD_ALT, *letter)));
         QTRY_COMPARE(capture.count(), 1);
         QCOMPARE(open.count(), 1);
+    }
+
+    void clipboardDoubleClickFallbackHidesSilentlyOnNativeDesktop()
+    {
+        QVERIFY(preparePortableFixture());
+        AppDatabase database;
+        QString error;
+        QVERIFY2(database.open(&error), qPrintable(error));
+        const QString savedPasteOnUse = database.setting("clipboard.paste_on_use", "false");
+        const QString savedShortcutEnabled = database.setting("global_shortcut_enabled", "true");
+        int tab = 0;
+        AppDatabase::ClipboardItem entry;
+        const auto cleanup = qScopeGuard([&] {
+            if (entry.id) database.deleteClipboardItems({entry.id});
+            if (tab > 1) database.deleteClipboardTab(tab);
+            database.setSetting("clipboard.paste_on_use", savedPasteOnUse);
+            database.setSetting("global_shortcut_enabled", savedShortcutEnabled);
+        });
+        QVERIFY(database.setSetting("clipboard.paste_on_use", "true"));
+        QVERIFY(database.setSetting("global_shortcut_enabled", "false"));
+        const QString tabName = QStringLiteral("原生验证-") + QUuid::createUuid().toString(QUuid::WithoutBraces).left(8);
+        QVERIFY2(database.addClipboardTab(tabName, &tab, &error), qPrintable(error));
+        entry.tabId = tab;
+        entry.title = QStringLiteral("无感复制项");
+        QVERIFY2(ClipboardContent::plainText(QStringLiteral("native-silent-copy-payload"), &entry, &error), qPrintable(error));
+        QVERIFY2(database.saveClipboardItem(&entry, &error), qPrintable(error));
+
+        MainWindow window(nullptr, std::make_unique<AutoStart>(nullptr, nullptr, "test.exe"),
+                          nullptr, {}, MainWindow::StartMode::Preload);
+        window.showMainWindow();
+        QTRY_VERIFY(window.mainWindowVisible());
+        auto *page = window.findChild<ClipboardPage *>();
+        QVERIFY(page && page->pasteOnUse());
+        QPushButton *nav = nullptr;
+        for (auto *button : window.findChildren<QPushButton *>("navButton"))
+            if (button->text() == QStringLiteral("剪贴板")) nav = button;
+        QVERIFY(nav);
+        nav->click();
+        auto *tabs = page->findChild<QTabBar *>("clipboardTabs");
+        auto *items = page->findChild<QTreeWidget *>("clipboardItems");
+        auto *status = page->findChild<QLabel *>("clipboardStatus");
+        QVERIFY(tabs && items && status);
+        for (int i = 0; i < tabs->count(); ++i)
+            if (tabs->tabData(i).toInt() == tab) { tabs->setCurrentIndex(i); break; }
+        QTRY_VERIFY(items->topLevelItemCount() >= 1);
+        auto *row = items->topLevelItem(0);
+        items->setCurrentItem(row);
+        row->setSelected(true);
+        items->scrollToItem(row);
+        QCoreApplication::processEvents();
+
+        QSignalSpy hidden(page, &ClipboardPage::hideRequested);
+        const QPoint center = items->visualItemRect(row).center();
+        QTest::mouseClick(items->viewport(), Qt::LeftButton, Qt::NoModifier, center);
+        QTest::mouseDClick(items->viewport(), Qt::LeftButton, Qt::NoModifier, center);
+        QTRY_COMPARE(hidden.size(), 1);
+        QTRY_VERIFY(!window.isVisible());
+        QCOMPARE(QApplication::clipboard()->text(), entry.text);
+        QVERIFY2(!status->isVisible() && status->text().isEmpty(), qPrintable(status->text()));
+        QVERIFY(!QApplication::activeModalWidget());
     }
 };
 

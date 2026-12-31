@@ -179,10 +179,6 @@ MainWindow::MainWindow(QWidget *parent, std::unique_ptr<AutoStart> autoStart, QN
             screenOcr_->cancel();
         }
     });
-    connect(screenOcr_, &ScreenOcr::failed, this, [this](const QString &message) {
-        if (trayIcon_ && trayIcon_->isVisible() && QSystemTrayIcon::supportsMessages())
-            trayIcon_->showMessage(QStringLiteral("截图识字"), message, QSystemTrayIcon::Warning, 5000);
-    });
     const auto savedBackground = database_.setting(BackgroundSetting, QStringLiteral("on"));
     backgroundEnabled_ = savedBackground == "on" || savedBackground == "system" || savedBackground == "eco";
     if (savedBackground != "on" && savedBackground != "off")
@@ -316,6 +312,7 @@ WorkspaceNavigator &MainWindow::workspaceNavigator()
 
 MainWindow::~MainWindow()
 {
+    if (pasteOnUse_) ClipboardPaste::setTrackingEnabled(false);
     imageMaintenance_.reset();
     quickClipboard_.reset();
     clearWorkspace();
@@ -917,23 +914,17 @@ void MainWindow::finishClipboardUse(QWidget *source, bool paste, quint32 sequenc
         source->hide();
         return;
     }
-    const auto report = [this](const QString &message) {
-        if (clipboardPage_) clipboardPage_->report(message);
-        if (trayIcon_ && trayIcon_->isVisible() && QSystemTrayIcon::supportsMessages())
-            trayIcon_->showMessage(QStringLiteral("剪贴板"), message, QSystemTrayIcon::Information, 4000);
-    };
     const auto usesPasteKey = [](const GlobalShortcut *shortcut) {
         return shortcut->isRegistered() && shortcut->binding() == QKeyCombination(Qt::ControlModifier, Qt::Key_V);
     };
     if (usesPasteKey(globalShortcut_) || usesPasteKey(ocrShortcut_) || usesPasteKey(clipboardShortcut_)) {
-        report(QStringLiteral("已复制。Ctrl+V 已设为全局快捷键，请用目标应用的右键菜单粘贴。"));
         source->hide();
         return;
     }
     const auto target = source == this ? ClipboardPaste::Target::PreviousWindow
-        : quickClipboard_->openedFromOcr() ? ClipboardPaste::Target::OcrOrigin : ClipboardPaste::Target::ShortcutOrigin;
-    ClipboardPaste::request(source, sequence, target,
-        [report] { report(QStringLiteral("已复制。请在目标窗口手动粘贴。")); });
+        : (quickClipboard_ && quickClipboard_->openedFromOcr()) ? ClipboardPaste::Target::OcrOrigin
+                                                                : ClipboardPaste::Target::ShortcutOrigin;
+    ClipboardPaste::request(source, sequence, target);
 }
 
 void MainWindow::setAvailableUpdate(const QString &tag)
@@ -1018,6 +1009,7 @@ void MainWindow::showMainWindow()
 
 void MainWindow::presentWindow()
 {
+    if (pasteOnUse_) ClipboardPaste::rememberCurrentTarget(ClipboardPaste::Target::PreviousWindow);
     show();
     setWindowState((windowState() & ~Qt::WindowMinimized) | Qt::WindowActive);
 #ifdef Q_OS_WIN

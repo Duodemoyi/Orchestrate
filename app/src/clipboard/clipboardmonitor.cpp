@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QScopedValueRollback>
+#include <QThread>
 #ifdef Q_OS_WIN
 #include <windows.h>
 #endif
@@ -83,21 +84,27 @@ void ClipboardMonitor::capture()
 
 bool ClipboardMonitor::writeItem(const AppDatabase::ClipboardItem &item, QString *error, quint32 *writtenSequence)
 {
-    auto mime=ClipboardContent::restore(item.payload,error);
-    if (!mime) return false;
-    mime->setData(ClipboardContent::OwnerFormat,item.fingerprint);
     const QScopedValueRollback<bool> writing(writing_,true);
     timer_.stop();
-    QApplication::clipboard()->setMimeData(mime.release());
-    const quint32 sequence=clipboardSequence();
-    AppDatabase::ClipboardItem actual;
+    const int attempts = QApplication::platformName()==QLatin1String("windows") ? 3 : 1;
     QString readError;
-    if (!ClipboardContent::read(QApplication::clipboard()->mimeData(),&actual,&readError) || actual.fingerprint!=item.fingerprint) {
-        if (error) *error=QStringLiteral("写入系统剪贴板未成功，请重试。")+readError;
-        return false;
+    for (int attempt=0; attempt<attempts; ++attempt) {
+        auto mime=ClipboardContent::restore(item.payload,error);
+        if (!mime) return false;
+        mime->setData(ClipboardContent::OwnerFormat,item.fingerprint);
+        QApplication::clipboard()->setMimeData(mime.release());
+        const quint32 sequence=clipboardSequence();
+        AppDatabase::ClipboardItem actual;
+        readError.clear();
+        if (ClipboardContent::read(QApplication::clipboard()->mimeData(),&actual,&readError) && actual.fingerprint==item.fingerprint) {
+            lastSequence_=sequence;
+            if (writtenSequence) *writtenSequence=sequence;
+            return true;
+        }
+        if (attempt + 1 < attempts) QThread::msleep(15);
     }
-    if (writtenSequence) *writtenSequence=sequence;
-    return true;
+    if (error) *error=QStringLiteral("写入系统剪贴板未成功，请重试。")+readError;
+    return false;
 }
 
 bool ClipboardMonitor::copyItem(int id, QString *error, quint32 *writtenSequence)

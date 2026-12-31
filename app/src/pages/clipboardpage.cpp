@@ -351,12 +351,14 @@ ClipboardPage::ClipboardPage(AppDatabase *database, QWidget *parent, ClipboardMo
     connect(create,&QPushButton::clicked,this,[this] { editItem(true); });
     connect(edit_,&QPushButton::clicked,this,[this] { editItem(false); });
     connect(remove_,&QPushButton::clicked,this,&ClipboardPage::deleteSelected);
-    auto *enter=new QShortcut(QKeySequence(Qt::Key_Return),items_); enter->setContext(Qt::WidgetShortcut);
-    connect(enter,&QShortcut::activated,this,[this] {
-        auto *item=items_->currentItem();
-        if (item && !isEntry(item)) item->setExpanded(!item->isExpanded());
-        else copySelected();
-    });
+    for (auto key : {Qt::Key_Return, Qt::Key_Enter}) {
+        auto *enter=new QShortcut(QKeySequence(key),items_); enter->setContext(Qt::WidgetShortcut);
+        connect(enter,&QShortcut::activated,this,[this] {
+            auto *item=items_->currentItem();
+            if (item && !isEntry(item)) item->setExpanded(!item->isExpanded());
+            else copySelected();
+        });
+    }
     auto *find=new QShortcut(QKeySequence::Find,this); find->setContext(Qt::WidgetWithChildrenShortcut); connect(find,&QShortcut::activated,search_,qOverload<>(&QWidget::setFocus));
     refreshTabs(database_->setting("clipboard.tab","1").toInt());
 }
