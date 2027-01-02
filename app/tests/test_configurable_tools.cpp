@@ -474,30 +474,42 @@ private slots:
         QCOMPARE(QJsonDocument::fromJson(output.split('\n').first()).array(),QJsonArray::fromStringList(payload));
         QCOMPARE(ps.exitCode(),0);
     }
-    void builtinCustomizationSurvivesSync(){
-        const QString directory=QCoreApplication::applicationDirPath()+"/tools/synthetic";QDir().mkpath(directory);const QString manifestPath=directory+"/orchestrate-tool.json";
-        QJsonObject manifest{{"schema","orchestrate-tool/v1"},{"id","builtin-test"},{"name","Builtin fixture"},{"target_type","windows-local"},
+    void portableLibraryRelocationPreservesCustomization(){
+        const QString directory=QCoreApplication::applicationDirPath()+"/tools/synthetic";QDir().mkpath(directory);
+        const QString manifestPath=directory+"/orchestrate-tool.json";
+        const QString packagePath=directory+"/package.json";
+        QJsonObject pkg{{"schemaVersion",1},{"id","synthetic"},{"version","1.0.0"},{"summary","Fixture"},
+            {"author","Test"},{"manifest","orchestrate-tool.json"}};
+        QJsonObject manifest{{"schema","orchestrate-tool/v1"},{"id","synthetic"},{"name","Library fixture"},{"target_type","windows-local"},
             {"commands",QJsonArray{QJsonObject{{"id","default"},{"name","default"},{"executable","fixture.exe"}}}}};
+        QVERIFY(write(packagePath,QJsonDocument(pkg).toJson()));
         QVERIFY(write(manifestPath,QJsonDocument(manifest).toJson()));
-        AutomationPage page(&database_);AppDatabase::AutomationTool t;for(const auto &candidate:database_.automationTools())if(candidate.externalId=="builtin-test")t=candidate;
-        QVERIFY(t.id>0);auto cleanup=qScopeGuard([this,id=t.id,manifestPath]{database_.deleteAutomationTool(id);QFile::remove(manifestPath);});
+        auto cleanupDir=qScopeGuard([directory]{QDir(directory).removeRecursively();});
+        // Unregistered folders in tools/ must NOT be auto-imported at startup.
+        AutomationPage initialPage(&database_);
+        QVERIFY(database_.automationTools().isEmpty());
+
+        ManifestParser::Manifest parsed;QString error;
+        QVERIFY2(initialPage.parseManifest(QJsonDocument(manifest).toJson(),manifestPath,{},&parsed,&error),qPrintable(error));
+        int toolId=0;QVERIFY2(ManifestParser::save(database_,0,parsed,&toolId,&error),qPrintable(error));
+        auto cleanupTool=qScopeGuard([this,toolId]{database_.deleteAutomationTool(toolId);});
+        AppDatabase::AutomationTool t;QVERIFY(initialPage.findTool(toolId,&t));
         auto commands=database_.toolCommands(t.id);QCOMPARE(commands.size(),1);commands[0].name="my command";commands[0].enabled=false;
         commands[0].executable=directory+"/bin/便携 工具.exe";commands[0].arguments={directory+"/配置 文件.json","--literal","$(not-run)"};
-        QVERIFY(page.saveUserCommands(t.id,commands));auto customized=database_.toolCommands(t.id);const int rowId=customized[0].id;const QString stableKey=customized[0].stableKey;
+        QVERIFY(initialPage.saveUserCommands(t.id,commands));auto customized=database_.toolCommands(t.id);const int rowId=customized[0].id;const QString stableKey=customized[0].stableKey;
         QVERIFY(!stableKey.isEmpty());QVERIFY(database_.setCommandNotificationPreference({ToolIdentity::fromTool(t),stableKey},true));
-        AppDatabase::AutomationTool oldPortable;QVERIFY(page.findTool(t.id,&oldPortable));auto oldCommands=database_.toolCommands(t.id);
+        AppDatabase::AutomationTool oldPortable;QVERIFY(initialPage.findTool(t.id,&oldPortable));auto oldCommands=database_.toolCommands(t.id);
         const QString oldDirectory=QCoreApplication::applicationDirPath()+QStringLiteral("/旧 便携/tools/synthetic");
         oldPortable.registrationPath=oldDirectory+"/orchestrate-tool.json";oldPortable.workingDirectory=oldDirectory;oldPortable.statePath=oldDirectory+"/state.json";oldPortable.customized=true;
         oldCommands[0].executable=oldDirectory+"/bin/便携 工具.exe";oldCommands[0].arguments={oldDirectory+"/配置 文件.json","--literal","$(not-run)"};
-        QString error;QVERIFY(database_.saveAutomationTool(oldPortable,oldCommands,nullptr,&error));
-        page.service_->syncBuiltinTools();AppDatabase::AutomationTool savedTool;QVERIFY(page.findTool(t.id,&savedTool));auto saved=database_.toolCommands(t.id);
+        QVERIFY(database_.saveAutomationTool(oldPortable,oldCommands,nullptr,&error));
+        initialPage.service_->relocatePortableTools();AppDatabase::AutomationTool savedTool;QVERIFY(initialPage.findTool(t.id,&savedTool));auto saved=database_.toolCommands(t.id);
         QCOMPARE(saved.size(),1);QCOMPARE(saved[0].name,QString("my command"));QVERIFY(!saved[0].enabled);QCOMPARE(saved[0].id,rowId);QCOMPARE(saved[0].stableKey,stableKey);
         QCOMPARE(savedTool.registrationPath,manifestPath);QCOMPARE(savedTool.workingDirectory,directory);QCOMPARE(savedTool.statePath,directory+"/state.json");
         QCOMPARE(saved[0].executable,directory+"/bin/便携 工具.exe");QCOMPARE(saved[0].arguments,(QStringList{directory+"/配置 文件.json","--literal","$(not-run)"}));
         bool reminder=false;QVERIFY(database_.commandNotificationPreference({ToolIdentity::fromTool(savedTool),stableKey},&reminder));QVERIFY(reminder);QVERIFY(saved[0].notificationEnabled);
-        AutomationPage::ParsedManifest parsed;QVERIFY2(page.parseManifest(QJsonDocument(manifest).toJson(),manifestPath,{},&parsed,&error),qPrintable(error));
-        QTimer::singleShot(0,&page,[&]{auto *preview=page.findChild<QDialog*>("manifestUpdatePreview");QVERIFY(preview);TestSupport::capture(*preview,"replacement-preview");preview->reject();});
-        QVERIFY(!page.confirmManifestUpdate(savedTool,parsed));auto afterCancel=database_.toolCommands(t.id);AppDatabase::AutomationTool cancelledTool;QVERIFY(page.findTool(t.id,&cancelledTool));
+        QTimer::singleShot(0,&initialPage,[&]{auto *preview=initialPage.findChild<QDialog*>("manifestUpdatePreview");QVERIFY(preview);TestSupport::capture(*preview,"replacement-preview");preview->reject();});
+        QVERIFY(!initialPage.confirmManifestUpdate(savedTool,parsed));auto afterCancel=database_.toolCommands(t.id);AppDatabase::AutomationTool cancelledTool;QVERIFY(initialPage.findTool(t.id,&cancelledTool));
         QCOMPARE(afterCancel[0].name,QString("my command"));QVERIFY(!afterCancel[0].enabled);QCOMPARE(afterCancel[0].id,rowId);QCOMPARE(afterCancel[0].stableKey,stableKey);
         QCOMPARE(cancelledTool.registrationPath,manifestPath);QCOMPARE(afterCancel[0].executable,saved[0].executable);reminder=false;QVERIFY(database_.commandNotificationPreference({ToolIdentity::fromTool(cancelledTool),stableKey},&reminder));QVERIFY(reminder);
     }
@@ -522,7 +534,7 @@ private slots:
         cancelled=false;attempts=0;bool reading=false;connect(&timer,&QTimer::timeout,this,[&]{
             auto *dialog=page.findChild<QDialog*>("toolDiscoveryDialog");
             if(!dialog){if(++attempts>=600)QFAIL("预览取消对话框未出现");return;}
-            if(!reading){reading=true;dialog->findChild<QLineEdit*>("directoryPath")->setText(path);dialog->findChild<QPushButton*>("readToolDirectory")->click();return;}
+            if(!reading){reading=true;if(auto *tabs=dialog->findChild<QTabBar*>("discoveryModeTabs"))tabs->setCurrentIndex(1);dialog->findChild<QLineEdit*>("directoryPath")->setText(path);dialog->findChild<QPushButton*>("readToolDirectory")->click();return;}
             auto *list=dialog->findChild<QTreeWidget*>("discoveredCommands");
             if(list->topLevelItemCount()==1&&dialog->findChild<QLabel*>("discoveryRecommendation")->text().contains(QStringLiteral("已读取 1"))){timer.stop();TestSupport::capture(*dialog,"manifest-preview-cancel");dialog->reject();cancelled=true;return;}
             if(++attempts>=600){timer.stop();dialog->reject();QFAIL("有效声明预览未在有界时间内出现");}
@@ -709,13 +721,13 @@ private slots:
         AppDatabase::ToolCommand menu;menu.declarationId="menu";menu.name=QStringLiteral("我的菜单");menu.executable="fixture.exe";menu.arguments={"menu",QStringLiteral("中文 ' 参数")};menu.interactive=true;
         AppDatabase::ToolCommand accounts;accounts.declarationId="accounts";accounts.name="accounts";accounts.executable="fixture.exe";accounts.arguments={"accounts"};manifest.commands={menu,accounts};
         int toolId=0;QVERIFY2(ManifestParser::save(database_,0,manifest,&toolId,&error),qPrintable(error));QVERIFY(toolId>0);auto cleanup=qScopeGuard([this,toolId,groupId]{database_.deleteAutomationTool(toolId);database_.deleteToolGroup(groupId);});
-        AppDatabase::AutomationTool firstTool;for(const auto &candidate:database_.automationTools())if(candidate.id==toolId)firstTool=candidate;QCOMPARE(firstTool.groupId,groupId);QVERIFY(firstTool.builtin);
+        AppDatabase::AutomationTool firstTool;for(const auto &candidate:database_.automationTools())if(candidate.id==toolId)firstTool=candidate;QCOMPARE(firstTool.groupId,groupId);QVERIFY(!firstTool.builtin);
         const auto first=database_.toolCommands(toolId);QCOMPARE(first.size(),2);QCOMPARE(first[0].declarationId,QString("menu"));QCOMPARE(first[0].stableKey,QString("id:menu"));const int menuRowId=first[0].id;
         QVERIFY(database_.setCommandNotificationPreference({ToolIdentity::fromTool(firstTool),first[0].stableKey},true));bool enabled=false;QVERIFY(database_.commandNotificationPreference({ToolIdentity::fromTool(firstTool),first[0].stableKey},&enabled));QVERIFY(enabled);
         manifest.tool.name=QStringLiteral("重复声明");manifest.tool.groupId=0;manifest.tool.builtin=false;
         AppDatabase::ToolCommand added;added.declarationId="added";added.name="added";added.executable="fixture.exe";added.arguments={"added"};added.notificationEnabled=true;manifest.commands.append(added);
         int repeatedId=0;QVERIFY2(ManifestParser::save(database_,0,manifest,&repeatedId,&error),qPrintable(error));QCOMPARE(repeatedId,toolId);
-        int identities=0;AppDatabase::AutomationTool repeatedTool;for(const auto &candidate:database_.automationTools())if(ToolIdentity::fromTool(candidate)==ToolIdentity::fromTool(firstTool)){++identities;repeatedTool=candidate;}QCOMPARE(identities,1);QCOMPARE(repeatedTool.groupId,groupId);QVERIFY(repeatedTool.builtin);
+        int identities=0;AppDatabase::AutomationTool repeatedTool;for(const auto &candidate:database_.automationTools())if(ToolIdentity::fromTool(candidate)==ToolIdentity::fromTool(firstTool)){++identities;repeatedTool=candidate;}QCOMPARE(identities,1);QCOMPARE(repeatedTool.groupId,groupId);QVERIFY(!repeatedTool.builtin);
         const auto repeated=database_.toolCommands(toolId);QCOMPARE(repeated.size(),3);QCOMPARE(repeated[0].id,menuRowId);QCOMPARE(repeated[0].declarationId,QString("menu"));QCOMPARE(repeated[0].stableKey,first[0].stableKey);QVERIFY(repeated[0].notificationEnabled);
         enabled=false;QVERIFY(database_.commandNotificationPreference({ToolIdentity::fromTool(repeatedTool),repeated[0].stableKey},&enabled));QVERIFY(enabled);
         QCOMPARE(repeated[2].declarationId,QString("added"));QCOMPARE(repeated[2].stableKey,QString("id:added"));QVERIFY(repeated[2].id>0);QVERIFY(!repeated[2].notificationEnabled);

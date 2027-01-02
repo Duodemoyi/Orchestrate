@@ -314,22 +314,29 @@ def verify(version, schema, archive_path, source_commit, fixture_root):
     assert build_info["version"] == version
     assert build_info["release_tag"] == f"v{version}"
     assert build_info["source_commit"] == source_commit
+    parsed_version = tuple(map(int, version.split(".")))
     for relative in (
         "Orchestrate.exe", "OrchestrateMath.exe", "Qt6Core.dll", "Qt6Gui.dll",
         "Qt6Widgets.dll", "Qt6Sql.dll", "Qt6Network.dll", "Qt6Svg.dll",
         "libgcc_s_seh-1.dll", "libstdc++-6.dll", "libwinpthread-1.dll",
         "iconengines/qsvgicon.dll", "imageformats/qgif.dll", "platforms/qwindows.dll", "sqldrivers/qsqlite.dll",
         "tls/qschannelbackend.dll", "updater/Update-Orchestrate.ps1",
-        "tools/scheduled-shutdown/orchestrate-tool.json",
     ):
         assert (package / relative).is_file(), relative
-    if tuple(map(int, version.split("."))) >= (1, 2, 0):
-        for relative in ("tools/example-adapter/adapter.py", "tools/example-adapter/example.json", "CHANGELOG.md"):
-            assert (package / relative).is_file(), relative
+    if parsed_version < (1, 7, 0):
+        assert (package / "tools/scheduled-shutdown/orchestrate-tool.json").is_file(), "tools/scheduled-shutdown/orchestrate-tool.json"
+    else:
+        assert not (package / "tools").exists(), "v1.7.0+ must not bundle built-in or example tools"
+        assert (package / "licenses/mingw/zlib/copying.txt").is_file(), "licenses/mingw/zlib/copying.txt"
+    if parsed_version >= (1, 2, 0):
+        if parsed_version < (1, 7, 0):
+            for relative in ("tools/example-adapter/adapter.py", "tools/example-adapter/example.json"):
+                assert (package / relative).is_file(), relative
+        assert (package / "CHANGELOG.md").is_file(), "CHANGELOG.md"
         history = (package / "CHANGELOG.md").read_text(encoding="utf-8")
         first = next((line for line in history.splitlines() if line.startswith("## ")), "")
         assert re.match(r"^## \[?v" + re.escape(version) + r"(?:\]|\s|$)", first), first
-    if tuple(map(int, version.split("."))) >= (1, 2, 2):
+    if parsed_version >= (1, 2, 2):
         assert (package / "OrchestrateOcr.exe").is_file()
     executable_metadata = verify_executable_metadata(package / "Orchestrate.exe", version)
 

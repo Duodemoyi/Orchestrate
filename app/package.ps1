@@ -105,7 +105,7 @@ try {
         "-DCMAKE_MAKE_PROGRAM=$NinjaExe", "-DCMAKE_CXX_COMPILER=$MinGWRoot/bin/g++.exe")
     Run $CMakeExe @('--build', $buildRoot, '--parallel', '3')
     # Test sources are tracked and run in app/build-qt before packaging.
-    # CMake installs only the executable and tool sources, excluding tool state.
+    # CMake installs only the executable, helpers and updater, excluding tools and state.
     Run $CMakeExe @('--install', $buildRoot, '--prefix', $installRoot, '--config', 'Release')
     $null = New-Item -ItemType Directory -Path $packageRoot
     Get-ChildItem -LiteralPath (Join-Path $installRoot 'bin') | Copy-Item -Destination $packageRoot -Recurse
@@ -131,7 +131,7 @@ try {
             Copy-Item -LiteralPath $notice.FullName -Destination $target
         }
     }
-    foreach ($runtime in @('gcc', 'mingw-w64', 'winpthreads')) {
+    foreach ($runtime in @('gcc', 'mingw-w64', 'winpthreads', 'zlib')) {
         $target = Join-Path $packageRoot "licenses/mingw/$runtime"
         $null = New-Item -ItemType Directory -Path $target -Force
         Get-ChildItem -LiteralPath "$MinGWRoot/licenses/$runtime" | Copy-Item -Destination $target -Recurse
@@ -149,19 +149,17 @@ try {
 
     foreach ($required in @('Orchestrate.exe', 'OrchestrateMath.exe', 'OrchestrateOcr.exe', 'LICENSE', 'CHANGELOG.md',
             'licenses/microtex/LICENSE', 'licenses/microtex/fonts/OFL.txt', 'licenses/tinyxml2/LICENSE.txt',
-            'licenses/tabler-icons/LICENSE',
+            'licenses/tabler-icons/LICENSE', 'licenses/mingw/zlib/copying.txt',
             'Qt6Core.dll', 'Qt6Gui.dll', 'Qt6Widgets.dll', 'Qt6Sql.dll', 'Qt6Network.dll',
             'libgcc_s_seh-1.dll', 'libstdc++-6.dll', 'libwinpthread-1.dll', 'platforms/qwindows.dll',
-            'sqldrivers/qsqlite.dll', 'imageformats/qgif.dll', 'tls/qschannelbackend.dll', 'updater/Update-Orchestrate.ps1',
-            'tools/example-adapter/adapter.py', 'tools/example-adapter/example.json',
-            'tools/scheduled-shutdown/orchestrate-tool.json')) {
+            'sqldrivers/qsqlite.dll', 'imageformats/qgif.dll', 'tls/qschannelbackend.dll', 'updater/Update-Orchestrate.ps1')) {
         if (-not (Test-Path -LiteralPath (Join-Path $packageRoot $required))) { throw "Missing runtime file: $required" }
     }
     if ((Get-Item -LiteralPath $executable).VersionInfo.ProductVersion -ne $version) { throw 'Executable product version differs from CMake version.' }
     $payload = @(Get-ChildItem -LiteralPath $packageRoot -File -Recurse)
     foreach ($file in $payload) {
         $relative = $file.FullName.Substring($packageRoot.Length + 1).Replace('\', '/')
-        if ($relative -match '^(data|state|tests|CMakeFiles|\.git)/|(^|/)state/|\.sqlite3?($|-)|\.log$|CMakeCache\.txt$|\.pdb$') {
+        if ($relative -match '^(data|state|tools|tests|CMakeFiles|\.git)/|(^|/)state/|\.sqlite3?($|-)|\.log$|CMakeCache\.txt$|\.pdb$') {
             throw "Unexpected runtime or build data in package: $relative"
         }
     }

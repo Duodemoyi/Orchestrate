@@ -13,7 +13,9 @@
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QIcon>
+#include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -23,10 +25,8 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QScopeGuard>
-#include <QSqlDatabase>
-#include <QSqlError>
-#include <QSqlQuery>
 #include <QStandardPaths>
+#include <QTabBar>
 #include <QTest>
 #include <QTextStream>
 #include <QTimer>
@@ -47,8 +47,6 @@ QString fixturePath(const QString &relative)
     return QDir(QCoreApplication::applicationDirPath()).filePath(relative);
 }
 
-const QString manifestRelative = QStringLiteral("tools/scheduled-shutdown/orchestrate-tool.json");
-const QString stateRelative = QStringLiteral("tools/scheduled-shutdown/state/current.json");
 const QString databaseRelative = QStringLiteral("data/orchestrate.sqlite3");
 
 void removeFixtureFile(const QString &relative)
@@ -59,21 +57,11 @@ void removeFixtureFile(const QString &relative)
 
 void writeJson(const QString &path, const QJsonObject &object)
 {
+    require(QDir().mkpath(QFileInfo(path).absolutePath()), QStringLiteral("Cannot create fixture directory: ") + path);
     QFile output(path);
     require(output.open(QIODevice::WriteOnly), QStringLiteral("Cannot write JSON fixture: ") + path);
     const QByteArray bytes = QJsonDocument(object).toJson(QJsonDocument::Indented);
     require(output.write(bytes) == bytes.size(), QStringLiteral("Incomplete JSON fixture: ") + path);
-}
-
-QJsonObject readJson(const QString &path)
-{
-    QFile input(path);
-    require(input.open(QIODevice::ReadOnly), QStringLiteral("Cannot read JSON fixture: ") + path);
-    QJsonParseError error;
-    const auto document = QJsonDocument::fromJson(input.readAll(), &error);
-    require(error.error == QJsonParseError::NoError && document.isObject(),
-            QStringLiteral("Invalid JSON fixture: ") + path);
-    return document.object();
 }
 
 QPushButton *button(QWidget &root, const QString &text)
@@ -90,15 +78,6 @@ bool visibleLabel(QWidget &root, const QString &text)
         if (label->isVisible() && label->text().contains(text)) return true;
     }
     return false;
-}
-
-AppDatabase::AutomationTool onlyTool(AppDatabase &database)
-{
-    QString error;
-    const auto tools = database.automationTools(0, &error);
-    require(error.isEmpty(), error);
-    require(tools.size() == 1, QStringLiteral("Expected exactly one tool (no duplicate registrations)"));
-    return tools.first();
 }
 
 QTreeWidgetItem *selectTool(MainWindow &window, int id)
@@ -131,46 +110,6 @@ std::unique_ptr<MainWindow> openWindow()
     return window;
 }
 
-void checkBuiltin(MainWindow &window, AppDatabase &database, int expectedId,
-                  const QString &expectedManifest = fixturePath(manifestRelative),
-                  int expectedCommandCount = 4)
-{
-    const auto tool = onlyTool(database);
-    require(tool.id == expectedId && tool.builtin && tool.externalId == QStringLiteral("scheduled-shutdown"),
-            QStringLiteral("Built-in identity changed"));
-    require(QDir::cleanPath(tool.registrationPath) == QDir::cleanPath(expectedManifest),
-            QStringLiteral("Manifest path did not follow the selected executable-directory fixture"));
-    require(QDir::cleanPath(tool.statePath) == QDir::cleanPath(fixturePath(stateRelative)),
-            QStringLiteral("State path did not follow executable directory"));
-    // The shipped manifest omits working_directory. Empty is intentional: the
-    // command runner falls back to the manifest's directory, not the old path.
-    require(tool.workingDirectory.isEmpty(), QStringLiteral("Old working-directory override survived adoption"));
-    selectTool(window, tool.id);
-    require(!visibleLabel(window, QStringLiteral("内置工具 ·")), QStringLiteral("Technical source hint should not be visible"));
-    require(button(window, QStringLiteral("移除注册"))->isHidden(), QStringLiteral("Remove button exposed"));
-    auto *toolsButton = button(window, QStringLiteral("工具"));
-    if (auto *menu = toolsButton->menu()) {
-        for (const auto *action : menu->actions())
-            require(!action->text().contains(QStringLiteral("发现更多命令")),
-                    QStringLiteral("Legacy command discovery remains in the tools menu"));
-    }
-    for (const auto *action : window.findChildren<QAction *>())
-        require(!action->text().contains(QStringLiteral("发现更多命令")),
-                QStringLiteral("Legacy command discovery action remains"));
-    auto *commands = window.findChild<QListWidget *>(QStringLiteral("commandList"));
-    require(commands && commands->count() == expectedCommandCount, QStringLiteral("Unexpected bundled command count"));
-    QString error;
-    const auto savedCommands = database.toolCommands(tool.id, &error);
-    require(error.isEmpty() && savedCommands.size() == expectedCommandCount, QStringLiteral("Command replacement failed"));
-    int countdownCommands = 0;
-    for (const auto &command : savedCommands) {
-        require(command.id > 0 && !command.stableKey.isEmpty(), QStringLiteral("Command row or stable key was lost"));
-        require(!command.name.contains(QStringLiteral("演示")), QStringLiteral("Demo command remains"));
-        if (command.name == QStringLiteral("设置弹窗持续时间")) ++countdownCommands;
-    }
-    require(countdownCommands == 1, QStringLiteral("Duplicate countdown setting"));
-}
-
 void checkReminder(AppDatabase &database, const AppDatabase::AutomationTool &tool,
                    const QString &stableKey, bool expected)
 {
@@ -180,34 +119,12 @@ void checkReminder(AppDatabase &database, const AppDatabase::AutomationTool &too
     require(enabled == expected, QStringLiteral("Command reminder was not preserved"));
 }
 
-void checkCommandIdentityPreserved(AppDatabase &database, int toolId,
-                                   const QList<AppDatabase::ToolCommand> &baseline)
-{
-    QString error;
-    const auto current = database.toolCommands(toolId, &error);
-    require(error.isEmpty() && current.size() >= baseline.size(), QStringLiteral("Commands disappeared during declaration update"));
-    for (const auto &old : baseline) {
-        int matches = 0;
-        AppDatabase::ToolCommand saved;
-        for (const auto &candidate : current) {
-            if (candidate.stableKey != old.stableKey) continue;
-            ++matches;
-            saved = candidate;
-        }
-        require(matches == 1 && saved.id == old.id,
-                QStringLiteral("Command row id/stableKey changed: ") + old.name);
-    }
-}
-
-// Only answer the exact dialogs expected by a test. Unexpected dialogs are rejected
-// and reported, not silently accepted. Never automate a command/risk confirmation.
 void withDialogs(const QString &file, const QString &question, const std::function<void()> &action,
                  const QString &previewTitle = {}, bool cancelDiscovery = false,
                  const QString &discoveryFailure = {})
 {
     QTimer timer;
     bool fileSelected = false;
-    bool fileDialogSeen = false;
     bool discoverySeen = false;
     bool discoverySubmitted = false;
     bool discoveryConfirmed = false;
@@ -215,41 +132,17 @@ void withDialogs(const QString &file, const QString &question, const std::functi
     bool failureSeen = false;
     bool questionAnswered = false;
     int previewCount = 0;
-    QPointer<QFileDialog> expectedFileDialog;
-    int selectionAttempts = 0;
     int discoveryAttempts = 0;
     QString usedDiscoveryPath;
     QString unexpected;
     QObject::connect(&timer, &QTimer::timeout, [&] {
         auto *modal = QApplication::activeModalWidget();
-        if (auto *dialog = qobject_cast<QFileDialog *>(modal)) {
-            fileDialogSeen = true;
-            if (!file.isEmpty() && !questionAnswered && (!fileSelected || expectedFileDialog == dialog)
-                && ++selectionAttempts <= 150) {
-                fileSelected = true;
-                expectedFileDialog = dialog;
-                // Enter the known absolute fixture path directly; selectFile depends
-                // on the asynchronously populated QFileSystemModel selection.
-                auto *fileName = dialog->findChild<QLineEdit *>(QStringLiteral("fileNameEdit"));
-                if (fileName) fileName->setText(QDir::toNativeSeparators(file));
-                else dialog->selectFile(file);
-                QMetaObject::invokeMethod(dialog, "accept", Qt::DirectConnection);
-            } else {
-                unexpected = QStringLiteral("Unexpected file dialog (attempts=%1, files=%2)")
-                                 .arg(selectionAttempts).arg(dialog->selectedFiles().join(QStringLiteral(", ")));
-                dialog->reject();
-            }
-        } else if (modal && modal->objectName() == "toolDiscoveryDialog") {
+        if (modal && modal->objectName() == "toolDiscoveryDialog") {
             auto *dialog = qobject_cast<QDialog *>(modal);
             if (!discoverySeen) {
                 discoverySeen = true;
-                for (const char *name : {"toolSourceType", "discoveryEntry", "readCommandHelp",
-                                       "customizeDiscovery", "addDiscoveredCommand", "discoveryHelp"}) {
-                    if (modal->findChild<QWidget *>(name)) {
-                        unexpected = QStringLiteral("Legacy discovery control remains: %1").arg(QString::fromLatin1(name));
-                        dialog->reject();
-                        return;
-                    }
+                if (auto *tabs = modal->findChild<QTabBar *>(QStringLiteral("discoveryModeTabs"))) {
+                    tabs->setCurrentIndex(1);
                 }
             }
             if (++discoveryAttempts > 150) {
@@ -336,110 +229,10 @@ void withDialogs(const QString &file, const QString &question, const std::functi
     timer.stop();
     require(unexpected.isEmpty(), unexpected);
     require(file.isEmpty() || fileSelected, QStringLiteral("Explicit declaration selection was not exercised"));
-    require(file.isEmpty() || discoverySeen || fileDialogSeen, QStringLiteral("Declaration picker was not exercised"));
-    require(!discoverySeen || file.isEmpty() || usedDiscoveryPath == file,
-            QStringLiteral("Discovery received a directory instead of the complete declaration file path"));
     require(question.isEmpty() || questionAnswered, QStringLiteral("Confirmation was not exercised"));
     require(previewTitle.isEmpty() || previewCount > 0, QStringLiteral("Manifest update preview was not exercised"));
     require(!cancelDiscovery || cancelSeen, QStringLiteral("Discovery cancellation was not exercised"));
     require(discoveryFailure.isEmpty() || failureSeen, QStringLiteral("Declaration failure was not exercised"));
-}
-
-struct CommandMenuObservation {
-    QStringList actions;
-    bool firstCheckable = false;
-    bool firstEnabled = false;
-    bool firstChecked = false;
-    QString information;
-};
-
-void driveCommandMenu(MainWindow &window, int row, int actionIndex,
-                      CommandMenuObservation *observation, bool expectSelfPopupHint = false)
-{
-    auto *commands = window.findChild<QListWidget *>(QStringLiteral("commandList"));
-    require(commands && row >= 0 && row < commands->count(), QStringLiteral("Missing command menu row"));
-    auto *item = commands->item(row);
-    bool opened = false;
-    bool informationSeen = false;
-    int attempts = 0;
-    QString unexpected;
-    QTimer timer;
-    QObject::connect(&timer, &QTimer::timeout, [&] {
-        if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
-            if (expectSelfPopupHint && box->windowTitle() == QStringLiteral("任务结束时提醒")) {
-                observation->information = box->text();
-                informationSeen = true;
-                box->accept();
-            } else {
-                unexpected = box->windowTitle() + QStringLiteral(": ") + box->text();
-                box->reject();
-            }
-            return;
-        }
-        auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
-        if (menu == nullptr) {
-            if (++attempts > 200) {
-                unexpected = QStringLiteral("Command menu did not appear in bounded time");
-                timer.stop();
-            }
-            return;
-        }
-        if (opened) return;
-        opened = true;
-        const auto actions = menu->actions();
-        for (const auto *action : actions) observation->actions.append(action->text());
-        if (!actions.isEmpty()) {
-            observation->firstCheckable = actions.first()->isCheckable();
-            observation->firstEnabled = actions.first()->isEnabled();
-            observation->firstChecked = actions.first()->isChecked();
-        }
-        if (actionIndex < 0) {
-            menu->close();
-            return;
-        }
-        if (actionIndex >= actions.size()) {
-            unexpected = QStringLiteral("Command menu action is missing");
-            menu->close();
-            return;
-        }
-        menu->setActiveAction(actions.at(actionIndex));
-        // Keep the timer active: self_popup opens an information box from the action.
-        QTest::keyClick(menu, Qt::Key_Return);
-    });
-    timer.start(5);
-    commands->customContextMenuRequested(commands->visualItemRect(item).center());
-    timer.stop();
-    require(unexpected.isEmpty(), unexpected);
-    require(opened, QStringLiteral("Command menu was not exercised"));
-    require(!expectSelfPopupHint || informationSeen, QStringLiteral("self_popup hint was not exercised"));
-}
-
-void checkRemoveProtection(MainWindow &window, AppDatabase &database)
-{
-    const int id = onlyTool(database).id;
-    auto *item = selectTool(window, id);
-    auto *tree = window.findChild<QTreeWidget *>(QStringLiteral("toolTree"));
-    QStringList actions;
-    bool inspected = false;
-    QTimer timer;
-    QObject::connect(&timer, &QTimer::timeout, [&] {
-        for (QWidget *widget : QApplication::topLevelWidgets()) {
-            auto *menu = qobject_cast<QMenu *>(widget);
-            if (!menu || !menu->isVisible()) continue;
-            for (auto *entry : menu->actions()) actions.append(entry->text());
-            inspected = true;
-            menu->close();
-        }
-    });
-    timer.start(20);
-    // Emit the same signal as a user context-menu request, avoiding native menus.
-    tree->customContextMenuRequested(tree->visualItemRect(item).center());
-    timer.stop();
-    require(inspected && actions.contains(QStringLiteral("恢复内置默认配置…")), QStringLiteral("Menu not inspected"));
-    require(!actions.contains(QStringLiteral("移除注册")), QStringLiteral("Context menu exposes removal"));
-    // Invoke the hidden button's real handler too: hiding alone is not protection.
-    withDialogs({}, {}, [&] { button(window, QStringLiteral("移除注册"))->click(); });
-    require(onlyTool(database).id == id, QStringLiteral("Hidden remove handler deleted a built-in"));
 }
 
 void screenshot(MainWindow &window, const QString &name)
@@ -449,239 +242,128 @@ void screenshot(MainWindow &window, const QString &name)
             QStringLiteral("Could not save screenshot"));
 }
 
-void freshInstall()
+void freshInstallHasNoBundledTools()
 {
     require(!QFileInfo::exists(fixturePath(databaseRelative)), QStringLiteral("Fresh fixture is not empty"));
     auto window = openWindow();
     AppDatabase database;
     QString error;
     require(database.open(&error), error);
-    const auto tool = onlyTool(database);
-    const auto groups = database.toolGroups(&error);
-    require(error.isEmpty() && groups.size() == 1 && groups.first().name == QStringLiteral("系统工具")
-                && tool.groupId == groups.first().id, QStringLiteral("Default group was not assigned"));
-    require(!tool.refreshEnabled, QStringLiteral("Fresh install enabled periodic refresh"));
-    checkBuiltin(*window, database, tool.id);
-    require(QTest::qWaitFor([&] { return visibleLabel(*window, QStringLiteral("暂无状态")); }, 3000), QStringLiteral("Missing-state badge incorrect"));
-    require(visibleLabel(*window, QStringLiteral("还没有状态文件")), QStringLiteral("Missing-state summary incorrect"));
-    checkRemoveProtection(*window, database);
-    screenshot(*window, QStringLiteral("fresh-install"));
-    const int groupId = tool.groupId;
-    window.reset();
-    window = openWindow();
-    checkBuiltin(*window, database, tool.id);
-    require(onlyTool(database).groupId == groupId && database.toolGroups().size() == 1,
-            QStringLiteral("Second startup changed group or duplicated it"));
+    require(database.automationTools(0, &error).isEmpty() && error.isEmpty(),
+            QStringLiteral("Fresh install unexpectedly auto-registered bundled tools"));
+    require(database.toolGroups(&error).isEmpty() && error.isEmpty(),
+            QStringLiteral("Fresh install unexpectedly created a default builtin group"));
+    require(visibleLabel(*window, QStringLiteral("还没有接入工具")), QStringLiteral("Empty tool detail state missing"));
+
+    bool sawTwoTabs = false;
+    QTimer timer;
+    QObject::connect(&timer, &QTimer::timeout, [&] {
+        if (auto *modal = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            modal && modal->objectName() == QStringLiteral("toolDiscoveryDialog")) {
+            auto *tabs = modal->findChild<QTabBar *>(QStringLiteral("discoveryModeTabs"));
+            if (tabs && tabs->count() == 2 && tabs->tabText(0) == QStringLiteral("工具库")
+                && tabs->tabText(1) == QStringLiteral("手动接入")) {
+                sawTwoTabs = true;
+            }
+            timer.stop();
+            modal->reject();
+        }
+    });
+    timer.start(15);
+    window->findChild<QPushButton *>(QStringLiteral("registerTool"))->click();
+    timer.stop();
+    require(sawTwoTabs, QStringLiteral("Register dialog did not expose Tool Library + Manual tabs"));
+    screenshot(*window, QStringLiteral("fresh-install-empty"));
 }
 
-void seedLegacy(bool grouped)
+void legacyBuiltinToolIsUnlockedAndRemovable()
 {
+    const QString manifestPath = fixturePath(QStringLiteral("artifacts/legacy-shutdown.json"));
+    const auto removeManifest = qScopeGuard([&] { QFile::remove(manifestPath); });
+    writeJson(manifestPath, QJsonObject{
+        {QStringLiteral("schema"), QStringLiteral("orchestrate-tool/v1")},
+        {QStringLiteral("id"), QStringLiteral("scheduled-shutdown")},
+        {QStringLiteral("name"), QStringLiteral("定时关机（旧版遗留）")},
+        {QStringLiteral("target_type"), QStringLiteral("windows-local")},
+        {QStringLiteral("commands"), QJsonArray{
+            QJsonObject{
+                {QStringLiteral("id"), QStringLiteral("disable")},
+                {QStringLiteral("name"), QStringLiteral("关闭定时关机")},
+                {QStringLiteral("executable"), QStringLiteral("DO-NOT-EXECUTE")}
+            }
+        }}
+    });
+
+    int toolId = 0;
+    int groupId = 0;
     QString error;
     {
         AppDatabase database;
         require(database.open(&error), error);
-        AppDatabase::AutomationTool tool;
-        tool.externalId = QStringLiteral("scheduled-shutdown");
-        tool.name = QStringLiteral("旧手动注册");
-        tool.targetType = QStringLiteral("windows-local");
-        tool.registrationPath = fixturePath(QStringLiteral("old-location/orchestrate-tool.json"));
-        tool.statePath = fixturePath(QStringLiteral("old-location/state/current.json"));
-        tool.workingDirectory = fixturePath(QStringLiteral("old-location"));
-        tool.refreshEnabled = true;
-        tool.refreshMode = QStringLiteral("daily");
-        tool.refreshIntervalSeconds = 900;
-        tool.dailyRefreshTime = QStringLiteral("21:30");
-        if (grouped) require(database.addToolGroup(QStringLiteral("我的分组"), &tool.groupId, &error), error);
-        int id = 0;
-        require(database.addAutomationTool(tool, &id, &error), error);
-        AppDatabase::ToolCommand obsolete;
-        obsolete.toolId = id;
-        obsolete.name = QStringLiteral("旧演示命令");
-        obsolete.executable = QStringLiteral("DO-NOT-EXECUTE");
-        require(database.addToolCommand(obsolete, nullptr, &error), error);
+        require(database.addToolGroup(QStringLiteral("系统工具"), &groupId, &error), error);
+        AppDatabase::AutomationTool legacy;
+        legacy.externalId = QStringLiteral("scheduled-shutdown");
+        legacy.name = QStringLiteral("定时关机");
+        legacy.targetType = QStringLiteral("windows-local");
+        legacy.registrationPath = manifestPath;
+        legacy.workingDirectory = QFileInfo(manifestPath).absolutePath();
+        legacy.groupId = groupId;
+        legacy.builtin = true;
+        require(database.addAutomationTool(legacy, &toolId, &error), error);
+        AppDatabase::ToolCommand cmd;
+        cmd.toolId = toolId;
+        cmd.declarationId = QStringLiteral("disable");
+        cmd.stableKey = QStringLiteral("id:disable");
+        cmd.name = QStringLiteral("关闭定时关机");
+        cmd.executable = QStringLiteral("DO-NOT-EXECUTE");
+        require(database.addToolCommand(cmd, nullptr, &error), error);
+        require(database.setCommandNotificationPreference({ToolIdentity::fromTool(legacy), cmd.stableKey}, true, &error), error);
     }
-    // Model an actual pre-builtin SQLite schema, not merely a false flag.
-    const QString connection = QStringLiteral("legacy-fixture");
-    {
-        auto sql = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connection);
-        sql.setDatabaseName(fixturePath(databaseRelative));
-        require(sql.open(), sql.lastError().text());
-        QSqlQuery query(sql);
-        require(query.exec(QStringLiteral("ALTER TABLE automation_tools DROP COLUMN builtin")), query.lastError().text());
-        for (const auto &statement : {"ALTER TABLE automation_tools DROP COLUMN customized", "ALTER TABLE automation_tools DROP COLUMN environment", "ALTER TABLE tool_commands DROP COLUMN enabled", "ALTER TABLE tool_commands DROP COLUMN position"})
-            require(query.exec(QString::fromLatin1(statement)), query.lastError().text());
-        require(query.exec(QStringLiteral("PRAGMA user_version = 0")), query.lastError().text());
-        sql.close();
-    }
-    QSqlDatabase::removeDatabase(connection);
-}
 
-void legacyAdoption(bool grouped)
-{
-    seedLegacy(grouped);
     auto window = openWindow();
     AppDatabase database;
-    QString error;
     require(database.open(&error), error);
-    const auto tool = onlyTool(database);
-    require(tool.id == 1, QStringLiteral("Legacy row was replaced instead of adopted"));
-    checkBuiltin(*window, database, tool.id);
-    const auto groups = database.toolGroups(&error);
-    require(error.isEmpty() && groups.size() == 1 && tool.groupId == groups.first().id
-                && groups.first().name == (grouped ? QStringLiteral("我的分组") : QStringLiteral("系统工具")),
-            QStringLiteral("Legacy grouping was not preserved/assigned correctly"));
-    require(tool.refreshEnabled && tool.refreshMode == QStringLiteral("daily")
-                && tool.refreshIntervalSeconds == 900 && tool.dailyRefreshTime == QStringLiteral("21:30"),
-            QStringLiteral("Legacy refresh settings changed"));
-    require(QTest::qWaitFor([&] { return visibleLabel(*window, QStringLiteral("暂无状态")); }, 3000), QStringLiteral("Legacy missing-state display incorrect"));
-    checkRemoveProtection(*window, database);
-    screenshot(*window, grouped ? QStringLiteral("legacy-grouped") : QStringLiteral("legacy-ungrouped"));
-    window.reset();
-    window = openWindow();
-    checkBuiltin(*window, database, tool.id);
-    require(onlyTool(database).groupId == tool.groupId, QStringLiteral("Restart changed legacy group"));
-}
+    auto *item = selectTool(*window, toolId);
+    require(button(*window, QStringLiteral("移除注册"))->isVisible(),
+            QStringLiteral("Legacy builtin tool must be removable in v1.7.0"));
+    require(button(*window, QStringLiteral("重新读取声明…"))->isVisible(),
+            QStringLiteral("Legacy builtin tool must show standard reload label"));
 
-void reloadAndReimport()
-{
-    auto window = openWindow();
-    AppDatabase database;
-    QString error;
-    require(database.open(&error), error);
-    const int id = onlyTool(database).id;
-    int groupId = 0;
-    require(database.addToolGroup(QStringLiteral("自选分组"), &groupId, &error), error);
-    require(database.setToolGroup(id, groupId, &error), error);
-    require(database.updateToolRefreshSettings(id, true, QStringLiteral("daily"), 900,
-                                               QStringLiteral("21:30"), &error), error);
-    window.reset();
-    window = openWindow();
-    checkBuiltin(*window, database, id);
-    const auto originalCommands = database.toolCommands(id, &error);
-    require(error.isEmpty() && originalCommands.size() == 4, QStringLiteral("Missing original command identity baseline"));
-    require(originalCommands.first().selfPopup && !originalCommands.at(1).selfPopup,
-            QStringLiteral("Only the scheduled countdown owns its popup"));
-    const QString reminderKey = originalCommands.at(1).stableKey;
-    require(database.setCommandNotificationPreference(
-                {ToolIdentity::fromTool(onlyTool(database)), reminderKey}, true, &error), error);
-    checkReminder(database, onlyTool(database), reminderKey, true);
-
-    // A declaration is an explicitly selected file, not a directory scan and not
-    // a file whose name/extension must be orchestrate-tool.json.
-    const QString arbitraryManifest = fixturePath(
-        QStringLiteral("tools/scheduled-shutdown/中文 任意声明.not-json"));
-    require(!QFileInfo::exists(arbitraryManifest) || QFile::remove(arbitraryManifest),
-            QStringLiteral("Cannot clear arbitrary-name manifest fixture"));
-    const auto removeArbitrary = qScopeGuard([&] { QFile::remove(arbitraryManifest); });
-    require(QFile::copy(fixturePath(manifestRelative), arbitraryManifest),
-            QStringLiteral("Could not copy manifest to arbitrary file name"));
-
-    for (int pass = 0; pass < 2; ++pass) {
-        if (pass == 1) {
-            // Enable the exact last command before adding self_popup. Otherwise
-            // the later false assertion would also pass if reload did nothing.
-            require(database.setCommandNotificationPreference(
-                        {ToolIdentity::fromTool(onlyTool(database)), originalCommands.last().stableKey},
-                        true, &error), error);
-            checkReminder(database, onlyTool(database), originalCommands.last().stableKey, true);
-            auto object = readJson(arbitraryManifest);
-            auto commands = object.value(QStringLiteral("commands")).toArray();
-            require(commands.size() == 4, QStringLiteral("Unexpected fixture command count"));
-            auto popup = commands.at(3).toObject();
-            popup[QStringLiteral("self_popup")] = true;
-            commands[3] = popup;
-            commands.append(QJsonObject{
-                {QStringLiteral("id"), QStringLiteral("acceptance-added")},
-                {QStringLiteral("name"), QStringLiteral("验收新增命令")},
-                {QStringLiteral("description"), QStringLiteral("只验证新增命令身份，不执行。")},
-                {QStringLiteral("executable"), QStringLiteral("DO-NOT-EXECUTE")},
-                {QStringLiteral("arguments"), QJsonArray{QStringLiteral("do-not-run")}}});
-            object[QStringLiteral("commands")] = commands;
-            writeJson(arbitraryManifest, object);
+    // Context menu must expose standard reload and removal, never legacy builtin restore.
+    auto *tree = window->findChild<QTreeWidget *>(QStringLiteral("toolTree"));
+    QStringList actions;
+    QTimer menuTimer;
+    QObject::connect(&menuTimer, &QTimer::timeout, [&] {
+        for (QWidget *w : QApplication::topLevelWidgets()) {
+            auto *menu = qobject_cast<QMenu *>(w);
+            if (!menu || !menu->isVisible()) continue;
+            for (auto *a : menu->actions()) actions.append(a->text());
+            menu->close();
         }
-        const QString currentManifest = pass == 0 ? fixturePath(manifestRelative) : arbitraryManifest;
-        const int expectedCount = pass == 0 ? 4 : 5;
-        selectTool(*window, id);
-        withDialogs({}, {}, [&] { button(*window, QStringLiteral("恢复默认…"))->click(); },
-                    QStringLiteral("恢复默认配置"));
-        require(QTest::qWaitFor([&] {
-            return visibleLabel(*window, QStringLiteral("已重新读取声明，共 %1 条命令").arg(expectedCount));
-        }, 3000), QStringLiteral("Reload not exercised"));
-        checkBuiltin(*window, database, id, currentManifest, expectedCount);
-        checkCommandIdentityPreserved(database, id, originalCommands);
-        checkReminder(database, onlyTool(database), reminderKey, true);
-        if (pass == 1) {
-            checkReminder(database, onlyTool(database), originalCommands.last().stableKey, false);
-        }
-        checkRemoveProtection(*window, database);
+    });
+    menuTimer.start(15);
+    tree->customContextMenuRequested(tree->visualItemRect(item).center());
+    menuTimer.stop();
+    require(actions.contains(QStringLiteral("重新读取声明…")), QStringLiteral("Missing reload action"));
+    require(actions.contains(QStringLiteral("移除注册")), QStringLiteral("Missing remove action for legacy builtin tool"));
+    require(!actions.contains(QStringLiteral("恢复内置默认配置…")), QStringLiteral("Legacy builtin menu label remains"));
 
-        const auto beforeReimport = database.toolCommands(id, &error);
-        require(error.isEmpty(), error);
-        withDialogs(arbitraryManifest, {}, [&] {
-            auto *registration = window->findChild<QPushButton *>("registerTool");
-            require(registration != nullptr, QStringLiteral("Explicit declaration registration action missing"));
-            registration->click();
-        }, QStringLiteral("恢复默认配置"));
-        checkBuiltin(*window, database, id, arbitraryManifest, expectedCount);
-        checkCommandIdentityPreserved(database, id, beforeReimport);
-        checkCommandIdentityPreserved(database, id, originalCommands);
-        const auto tool = onlyTool(database);
-        require(tool.groupId == groupId && tool.refreshEnabled && tool.refreshMode == QStringLiteral("daily")
-                    && tool.refreshIntervalSeconds == 900 && tool.dailyRefreshTime == QStringLiteral("21:30"),
-                QStringLiteral("Reload/re-import overwrote local preferences"));
-        checkReminder(database, tool, reminderKey, true);
+    // Reload unlocks builtin=1 -> false while preserving group & reminder.
+    withDialogs({}, {}, [&] { button(*window, QStringLiteral("重新读取声明…"))->click(); },
+                QStringLiteral("核对声明更新"));
+    require(QTest::qWaitFor([&] {
+        return visibleLabel(*window, QStringLiteral("已重新读取声明，共 1 条命令"));
+    }, 3000), QStringLiteral("Reload did not complete"));
+    const auto reloaded = database.automationTools(0, &error);
+    require(error.isEmpty() && reloaded.size() == 1 && !reloaded.first().builtin
+                && reloaded.first().groupId == groupId,
+            QStringLiteral("Legacy builtin tool was not cleanly unlocked while keeping group"));
+    checkReminder(database, reloaded.first(), QStringLiteral("id:disable"), true);
 
-        if (pass == 1) {
-            const auto updated = database.toolCommands(id, &error);
-            require(error.isEmpty() && updated.size() == 5, error);
-            int addedCount = 0;
-            AppDatabase::ToolCommand added;
-            int popupRow = -1;
-            int reminderRow = -1;
-            for (int index = 0; index < updated.size(); ++index) {
-                const auto &command = updated.at(index);
-                if (command.declarationId == QStringLiteral("acceptance-added")) {
-                    ++addedCount;
-                    added = command;
-                }
-                if (command.stableKey == originalCommands.last().stableKey) popupRow = index;
-                if (command.stableKey == reminderKey) reminderRow = index;
-            }
-            require(addedCount == 1 && added.id > 0 && added.stableKey == QStringLiteral("id:acceptance-added"),
-                    QStringLiteral("New command was duplicated or has an unstable identity"));
-            require(!added.notificationEnabled, QStringLiteral("New command reminder was not off by default"));
-            checkReminder(database, tool, added.stableKey, false);
-            require(popupRow >= 0 && updated.at(popupRow).selfPopup && !updated.at(popupRow).notificationEnabled,
-                    QStringLiteral("self_popup did not disable the app reminder"));
-            checkReminder(database, tool, originalCommands.last().stableKey, false);
-
-            CommandMenuObservation reminderMenu;
-            require(reminderRow >= 0, QStringLiteral("Configured reminder command disappeared"));
-            driveCommandMenu(*window, reminderRow, -1, &reminderMenu);
-            require(reminderMenu.actions == QStringList({QStringLiteral("任务结束时提醒"), QStringLiteral("停用命令")})
-                        && reminderMenu.firstCheckable && reminderMenu.firstEnabled && reminderMenu.firstChecked,
-                    QStringLiteral("Reminder must be the first checked command-menu action"));
-            CommandMenuObservation popupMenu;
-            driveCommandMenu(*window, popupRow, 0, &popupMenu, true);
-            require(popupMenu.actions == QStringList({QStringLiteral("任务结束时提醒"), QStringLiteral("停用命令")})
-                        && popupMenu.firstCheckable && popupMenu.firstEnabled && !popupMenu.firstChecked
-                        && popupMenu.information == QStringLiteral("该命令已自带弹窗提醒"),
-                    QStringLiteral("self_popup command-menu reminder is not mutually exclusive"));
-            require(!database.setCommandNotificationPreference(
-                        {ToolIdentity::fromTool(tool), originalCommands.last().stableKey}, true, &error)
-                        && error == QStringLiteral("该命令已自带弹窗提醒"),
-                    QStringLiteral("self_popup accepted an application reminder preference"));
-            checkReminder(database, tool, originalCommands.last().stableKey, false);
-        }
-        checkRemoveProtection(*window, database);
-    }
-    screenshot(*window, QStringLiteral("reimport-protected"));
-    window.reset();
-    window = openWindow();
-    checkBuiltin(*window, database, id);
-    checkCommandIdentityPreserved(database, id, originalCommands);
-    checkReminder(database, onlyTool(database), reminderKey, true);
-    require(onlyTool(database).groupId == groupId, QStringLiteral("Preferences not persistent"));
+    // User can remove the unlocked tool normally.
+    withDialogs({}, QStringLiteral("移除工具注册"), [&] { button(*window, QStringLiteral("移除注册"))->click(); });
+    require(database.automationTools(0, &error).isEmpty() && error.isEmpty(),
+            QStringLiteral("Unlocked legacy builtin tool could not be removed"));
 }
 
 AppDatabase::AutomationTool toolByExternalId(AppDatabase &database, const QString &externalId)
@@ -710,7 +392,7 @@ void checkConfigurationUnchanged(AppDatabase &database,
                 == ToolConfiguration::snapshot(before, beforeCommands),
             QStringLiteral("Cancelled/failed declaration selection changed the saved configuration"));
     require(current.id == before.id && current.groupId == before.groupId
-                && current.builtin == before.builtin && current.customized == before.customized
+                && current.customized == before.customized
                 && current.refreshEnabled == before.refreshEnabled && current.refreshMode == before.refreshMode
                 && current.refreshIntervalSeconds == before.refreshIntervalSeconds
                 && current.dailyRefreshTime == before.dailyRefreshTime,
@@ -791,7 +473,7 @@ void legacyWithoutDeclaration()
     invalid.close();
 
     auto window = openWindow();
-    require(database.automationTools().size() == 2, QStringLiteral("Legacy fixture or built-in registration is missing"));
+    require(database.automationTools().size() == 1, QStringLiteral("Expected only the seeded legacy tool"));
     selectTool(*window, old.id);
     require(button(*window, QStringLiteral("选择 JSON 声明…"))->isVisible(),
             QStringLiteral("Legacy tool without a declaration did not offer explicit JSON selection"));
@@ -829,7 +511,7 @@ void legacyWithoutDeclaration()
                 QStringLiteral("核对声明更新"));
     const auto imported = toolByExternalId(database, externalId);
     const auto importedCommands = database.toolCommands(imported.id, &error);
-    require(error.isEmpty() && database.automationTools().size() == 2 && imported.id == old.id
+    require(error.isEmpty() && database.automationTools().size() == 1 && imported.id == old.id
                 && !imported.builtin && imported.groupId == oldGroup
                 && QDir::cleanPath(imported.registrationPath) == QDir::cleanPath(validManifest),
             QStringLiteral("Explicit JSON selection duplicated or replaced the legacy tool"));
@@ -891,42 +573,6 @@ void dynamicCommandForms()
     form.reject();
 }
 
-void deletedGroupStaysDeleted()
-{
-    auto window = openWindow();
-    AppDatabase database;
-    QString error;
-    require(database.open(&error), error);
-    const auto original = onlyTool(database);
-    auto *item = selectTool(*window, original.id);
-    auto *tree = window->findChild<QTreeWidget *>(QStringLiteral("toolTree"));
-    tree->setCurrentItem(item->parent());
-    bool deleteActionFound = false;
-    withDialogs({}, QStringLiteral("删除工具组"), [&] {
-        QTimer::singleShot(0, [&] {
-            auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
-            if (!menu) return;
-            QAction *groupDelete = nullptr;
-            for (auto *action : menu->actions())
-                if (action->text() == QStringLiteral("删除工具组")) groupDelete = action;
-            menu->close();
-            deleteActionFound = groupDelete && groupDelete->isEnabled();
-            if (deleteActionFound) groupDelete->trigger();
-        });
-        tree->customContextMenuRequested(tree->visualItemRect(tree->currentItem()).center());
-    });
-    require(deleteActionFound, QStringLiteral("Missing accessible delete-group action"));
-    require(database.toolGroups().isEmpty() && onlyTool(database).groupId == 0,
-            QStringLiteral("Deleting group did not ungroup the tool"));
-    require(!database.setting(QStringLiteral("automation.builtin_group_id")).isEmpty(),
-            QStringLiteral("Deleted group marker lost"));
-    window.reset();
-    window = openWindow();
-    checkBuiltin(*window, database, original.id);
-    require(database.toolGroups().isEmpty() && onlyTool(database).groupId == 0,
-            QStringLiteral("Startup recreated a user-deleted group"));
-    screenshot(*window, QStringLiteral("deleted-group-restart"));
-}
 } // namespace
 
 int main(int argc, char **argv)
@@ -943,9 +589,6 @@ int main(int argc, char **argv)
         QCoreApplication helper(argc, argv);
         return FileAccess::runHelper(helper.arguments(), false);
     }
-    // Use the real widget tree with Qt's offscreen backend; never show a native
-    // window/tray icon, read real AppData, or launch any bundled tool command.
-    // The only child command is this test executable's harmless --echo-args mode.
     qputenv("QT_QPA_PLATFORM", "offscreen");
     QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     QApplication app(argc, argv);
@@ -954,8 +597,6 @@ int main(int argc, char **argv)
     app.setApplicationName(QUuid::createUuid().toString(QUuid::Id128));
     QStandardPaths::setTestModeEnabled(true);
 #ifdef Q_OS_WIN
-    // The offscreen platform has no native font discovery on Windows. Load
-    // already-installed fonts for legible screenshots; do not install anything.
     const QDir fonts(QDir(qEnvironmentVariable("WINDIR")).filePath(QStringLiteral("Fonts")));
     for (const auto &name : {QStringLiteral("msyh.ttc"), QStringLiteral("msyhbd.ttc"),
                              QStringLiteral("segoeui.ttf")}) {
@@ -970,19 +611,11 @@ int main(int argc, char **argv)
         output << "Refusing to run outside the dedicated acceptance-test directory." << Qt::endl;
         return 2;
     }
-    const QDir bundled(fixturePath(QStringLiteral("tools/scheduled-shutdown")));
-    if (!QFileInfo::exists(fixturePath(manifestRelative)) || !bundled.entryList({QStringLiteral("*.ps1")}, QDir::Files).isEmpty()) {
-        output << "Fixture must contain a manifest but NO PowerShell scripts." << Qt::endl;
-        return 2;
-    }
     QDir().mkpath(fixturePath(QStringLiteral("artifacts")));
     const QList<QPair<QString, std::function<void()>>> cases {
-        {QStringLiteral("fresh-install"), freshInstall},
-        {QStringLiteral("legacy-ungrouped"), [] { legacyAdoption(false); }},
-        {QStringLiteral("legacy-grouped"), [] { legacyAdoption(true); }},
-        {QStringLiteral("reload-and-reimport"), reloadAndReimport},
+        {QStringLiteral("fresh-install-no-bundled-tools"), freshInstallHasNoBundledTools},
+        {QStringLiteral("legacy-builtin-unlocked"), legacyBuiltinToolIsUnlockedAndRemovable},
         {QStringLiteral("legacy-no-declaration"), legacyWithoutDeclaration},
-        {QStringLiteral("deleted-group-restart"), deletedGroupStaysDeleted},
         {QStringLiteral("dynamic-command-forms"), dynamicCommandForms}
     };
     int failures = 0;
@@ -991,9 +624,7 @@ int main(int argc, char **argv)
             removeFixtureFile(databaseRelative);
             removeFixtureFile(databaseRelative + QStringLiteral("-wal"));
             removeFixtureFile(databaseRelative + QStringLiteral("-shm"));
-            removeFixtureFile(stateRelative);
             test.second();
-            require(!QFileInfo::exists(fixturePath(stateRelative)), QStringLiteral("Test unexpectedly generated tool state"));
             const QString saved = QStringLiteral("artifacts/") + test.first + QStringLiteral(".sqlite3");
             removeFixtureFile(saved);
             require(QFile::copy(fixturePath(databaseRelative), fixturePath(saved)), QStringLiteral("Could not archive test database"));

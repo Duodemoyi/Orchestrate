@@ -8,10 +8,9 @@ struct Manifest {
     AppDatabase::AutomationTool tool;
     QList<AppDatabase::ToolCommand> commands;
     QString group;
-    // Built-in adoption may explicitly assign a group. Ordinary reloads and
-    // repeated imports leave the user's existing group untouched.
+    // Only an explicit first-import decision may override a group. Ordinary
+    // reloads and repeated imports leave the user's existing group untouched.
     bool groupOverride = false;
-    bool rememberBuiltinGroup = false;
 };
 
 bool read(const QString &sourcePath, QByteArray *data, QString *errorMessage);

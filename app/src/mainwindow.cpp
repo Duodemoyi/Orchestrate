@@ -7,6 +7,8 @@
 #include "pages/backupdialog.h"
 #include "pages/demorecord.h"
 #include "pages/automationpage.h"
+#include "automation/githubdeviceauth.h"
+#include "automation/toollibrary.h"
 #include "pages/homepage.h"
 #include "pages/projectspage.h"
 #include "pages/clipboardpage.h"
@@ -47,6 +49,7 @@
 #include <QLabel>
 #include <QMenu>
 #include <QMessageBox>
+#include <QNetworkAccessManager>
 #include <QPushButton>
 #include <QSizePolicy>
 #include <QSignalBlocker>
@@ -234,7 +237,7 @@ void MainWindow::ensureWorkspace(bool preload)
         connect(automationService_, &AutomationService::errorOccurred, this, [this](const QString &message) {
             if (!automationPage_) statusBar()->showMessage(message, 10000);
         });
-        automationService_->syncBuiltinTools();
+        automationService_->relocatePortableTools();
         automationService_->refreshAllStates();
     }
     navigator_ = std::make_unique<WorkspaceNavigator>(&database_,
@@ -316,6 +319,9 @@ MainWindow::~MainWindow()
     imageMaintenance_.reset();
     quickClipboard_.reset();
     clearWorkspace();
+    delete std::exchange(toolLibrary_, nullptr);
+    delete std::exchange(githubAuth_, nullptr);
+    delete std::exchange(toolNetwork_, nullptr);
     delete std::exchange(automationService_, nullptr);
     delete std::exchange(clipboardMonitor_, nullptr);
     delete std::exchange(screenOcr_, nullptr);
@@ -375,7 +381,7 @@ void MainWindow::releaseIdlePages()
             projectsPage_ = nullptr;
             break;
         case WorkspacePage::Tools:
-            if (automationPage_->readingManifest()) continue;
+            if (automationPage_->readingManifest() || (toolLibrary_ && toolLibrary_->hasPendingWork())) continue;
             resumeTool_ = automationPage_->currentToolId();
             automationPage_ = nullptr;
             break;
@@ -404,6 +410,7 @@ void MainWindow::releaseIdlePages()
 void MainWindow::releaseCaches()
 {
     QPixmapCache::clear();
+    if (toolNetwork_) toolNetwork_->clearConnectionCache();
     database_.releaseIdleMemory();
 #ifdef Q_OS_WIN
     // MinGW 13 lacks HeapOptimizeResources and HEAP_OPTIMIZE_RESOURCES_INFORMATION.
@@ -588,6 +595,16 @@ void MainWindow::showEvent(QShowEvent *event)
     scheduleMaintenance();
 }
 
+void MainWindow::ensureToolLibrary()
+{
+    if (toolLibrary_) return;
+    if (!toolNetwork_) toolNetwork_ = new QNetworkAccessManager(this);
+    githubAuth_ = new GitHubDeviceAuth(ToolLibrary::defaultRepository(), this, toolNetwork_);
+    toolLibrary_ = new ToolLibrary(
+        QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("tools")),
+        githubAuth_, this, ToolLibrary::defaultRepository(), toolNetwork_);
+}
+
 void MainWindow::scheduleMaintenance()
 {
     if (!imageMaintenance_ || startupInProgress_ || !isVisible() || maintenanceScheduled_) return;
@@ -693,10 +710,6 @@ void MainWindow::ensurePage(WorkspacePage page)
         module = homePage_;
 
         homePage_->bindQuickActions(clipboardShortcut_, ocrShortcut_, clipboardMonitor_);
-        connect(homePage_, &HomePage::exampleToolRequested, this, [this] {
-            ensurePage(WorkspacePage::Tools);
-            automationPage_->importExample();
-        });
         connect(homePage_, &HomePage::demoRecordRequested, this, [this] {
             AppDatabase::WorkRecord record;
             QString error;
@@ -741,7 +754,8 @@ void MainWindow::ensurePage(WorkspacePage page)
         break;
     }
     case WorkspacePage::Tools: {
-        auto *automationPage = automationPage_ = new AutomationPage(&database_, pageStack_, automationService_, resumeTool_);
+        ensureToolLibrary();
+        auto *automationPage = automationPage_ = new AutomationPage(&database_, pageStack_, automationService_, resumeTool_, toolLibrary_);
         connect(automationPage, &AutomationPage::desktopNotificationRequested, this,
                 [this, automationPage](const RunNotification &notification) {
             if (desktopNotifications_->dispatch(notification) == NotificationDispatchStatus::Unavailable)
@@ -1071,6 +1085,10 @@ void MainWindow::transferWorkspace(bool restore)
         QMessageBox::warning(this, QStringLiteral("工具正在运行"), QStringLiteral("请等待运行中的命令结束后再备份或恢复。"));
         return;
     }
+    if (toolLibrary_ && toolLibrary_->hasPendingWork()) {
+        QMessageBox::warning(this, QStringLiteral("工具库正在处理"), QStringLiteral("工具库正在下载或解压工具，请等待完成后再备份或恢复。"));
+        return;
+    }
     imageMaintenance_.reset();
     auto job = BackupDialog::run(this, restore);
     if (!job || !savePendingChanges()) return;
@@ -1084,6 +1102,10 @@ void MainWindow::installUpdate()
 {
     if (automationService_ && automationService_->hasRunningCommands()) {
         QMessageBox::warning(this, QStringLiteral("暂时无法更新"), QStringLiteral("请等待运行中的工具命令结束后再安装更新。"));
+        return;
+    }
+    if (toolLibrary_ && toolLibrary_->hasPendingWork()) {
+        QMessageBox::warning(this, QStringLiteral("暂时无法更新"), QStringLiteral("工具库正在下载或解压工具，请等待完成后再安装更新。"));
         return;
     }
     if (QMessageBox::question(this, QStringLiteral("安装更新"),

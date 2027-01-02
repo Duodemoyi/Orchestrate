@@ -40,13 +40,14 @@ inline QString snapshot(const AppDatabase::AutomationTool &t, const QList<AppDat
     object["commands"] = array;
     return QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Indented));
 }
-inline QString description(const AppDatabase::AutomationTool &t, const QList<AppDatabase::ToolCommand> &commands)
+inline QString description(const AppDatabase::AutomationTool &t, const QList<AppDatabase::ToolCommand> &commands,
+                           const QString &groupLabel = {})
 {
     QStringList lines {QStringLiteral("工具：%1").arg(t.name), t.description,
         QStringLiteral("声明 id：%1").arg(t.externalId),
         QStringLiteral("执行环境：%1").arg(t.targetType),
         QStringLiteral("声明路径：%1").arg(t.registrationPath),
-        QStringLiteral("分组 id：%1").arg(t.groupId),
+        groupLabel.isEmpty() ? QStringLiteral("分组 id：%1").arg(t.groupId) : QStringLiteral("分组：%1").arg(groupLabel),
         QStringLiteral("工作目录：%1").arg(t.workingDirectory.isEmpty() ? QStringLiteral("默认目录") : t.workingDirectory),
         QStringLiteral("状态文件：%1").arg(t.statePath.isEmpty() ? QStringLiteral("未配置") : t.statePath)};
     if (t.targetType == "ssh") lines << QStringLiteral("SSH：%1  用户：%2").arg(t.sshHost, t.sshUser);

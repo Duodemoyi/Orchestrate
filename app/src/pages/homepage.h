@@ -31,7 +31,6 @@ public:
 
 signals:
     void demoRecordRequested();
-    void exampleToolRequested();
     void projectOpenRequested(int projectId);
     void toolOpenRequested(const QString &canonicalKey);
     void moduleRequested(WorkspacePage page);

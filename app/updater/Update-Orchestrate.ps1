@@ -160,11 +160,50 @@ function Get-TaskDefinition($Task) {
     return $xml.OuterXml
 }
 
+function Get-TaskReferencedInstallFiles($Task, [string]$Install) {
+    $nativeRoot = $Install.TrimEnd('\', '/').Replace('/', '\') + '\'
+    $escapedRoot = [regex]::Escape($nativeRoot)
+    $found = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($action in $Task.Actions) {
+        foreach ($field in @('Execute', 'Arguments')) {
+            if (-not $action.PSObject.Properties[$field] -or -not $action.$field) { continue }
+            $value = ([string]$action.$field).Replace('/', '\')
+            if ($field -eq 'Execute') {
+                $direct = $value.Trim('"').Trim()
+                if ($direct.StartsWith($nativeRoot, [StringComparison]::OrdinalIgnoreCase) -and
+                    (Test-Path -LiteralPath $direct -PathType Leaf)) {
+                    $null = $found.Add($direct)
+                }
+            }
+            # Match quoted paths ("C:\...\file.ps1") or unquoted paths ending in a script/executable extension.
+            foreach ($pattern in @(
+                ('"' + $escapedRoot + '[^"]+"'),
+                ($escapedRoot + '[^\s"]+\.(?:ps1|bat|cmd|exe|vbs|js)\b')
+            )) {
+                foreach ($m in [regex]::Matches($value, $pattern, [Text.RegularExpressions.RegexOptions]::IgnoreCase)) {
+                    $candidate = $m.Value.Trim('"')
+                    if ($candidate -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+                        $null = $found.Add($candidate)
+                    }
+                }
+            }
+        }
+    }
+    return @($found)
+}
+
 function Suspend-UpdateTasks($Plan, $Suspended) {
     foreach ($task in @(Get-InstallationTasks $Plan.install_directory | Sort-Object TaskPath, TaskName -Unique)) {
         if ([string]$task.State -eq 'Disabled') { continue }
         if ([string]$task.State -eq 'Running') { throw "请先结束运行中的计划任务：$($task.TaskPath)$($task.TaskName)。" }
-        $record = @{ TaskName = $task.TaskName; TaskPath = $task.TaskPath; definition = Get-TaskDefinition $task; restored = $false }
+        $refs = @(Get-TaskReferencedInstallFiles $task $Plan.install_directory)
+        $record = @{
+            TaskName = $task.TaskName
+            TaskPath = $task.TaskPath
+            definition = Get-TaskDefinition $task
+            referenced_files = $refs
+            restored = $false
+        }
         $null = $Suspended.Add($record)
         # Journal the intent before changing Windows; retain it if recovery fails.
         Write-UpdateJson (Join-Path $Plan.workspace 'suspended-tasks.json') @($Suspended.ToArray())
@@ -177,6 +216,16 @@ function Resume-UpdateTasks($Plan, $Suspended) {
         try {
             $task = Get-ScheduledTask -TaskName $record.TaskName -TaskPath $record.TaskPath -ErrorAction Stop
             if ((Get-TaskDefinition $task) -cne $record.definition) { throw '任务定义已被修改，请手动确认其启用状态。' }
+            $refs = if ($record -is [hashtable] -and $record.ContainsKey('referenced_files')) {
+                @($record['referenced_files'])
+            } elseif ($record.PSObject.Properties['referenced_files']) {
+                @($record.referenced_files)
+            } else { @() }
+            foreach ($ref in $refs) {
+                if ($ref -and -not (Test-Path -LiteralPath $ref -PathType Leaf)) {
+                    throw "引用的程序文件在新版中已移除（$ref），已保持禁用状态；如需继续使用请从工具库重新下载。"
+                }
+            }
             if ([string]$task.State -eq 'Disabled') {
                 $null = Enable-ScheduledTask -TaskName $record.TaskName -TaskPath $record.TaskPath -ErrorAction Stop
             }

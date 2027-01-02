@@ -755,7 +755,6 @@ private slots:
         QVERIFY2(database.saveManifestUpdate(plan, nullptr, &error), qPrintable(error));
         auto adopted = findTool(database, toolId);
         QCOMPARE(adopted.groupId, builtinGroup);
-        QVERIFY(adopted.builtin);
         QVERIFY(preference(database, identity(adopted, database.toolCommands(toolId).first())));
 
         int userGroup = 0;

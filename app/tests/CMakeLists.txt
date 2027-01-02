@@ -95,8 +95,6 @@ set_target_properties(AutomationContractTest PROPERTIES RUNTIME_OUTPUT_DIRECTORY
 add_test(NAME automation_contract COMMAND AutomationContractTest
     -o "${CMAKE_CURRENT_BINARY_DIR}/automation-contract-test/results.txt,txt" -o -,txt)
 set_tests_properties(automation_contract PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
-add_test(NAME tool_copy COMMAND ${CMAKE_COMMAND} "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/tool-copy-test"
-    "-DSYNC_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/../cmake/SyncBuiltinTools.cmake" -P "${CMAKE_CURRENT_SOURCE_DIR}/test_tool_copy.cmake")
 find_package(Python3 3.11 REQUIRED COMPONENTS Interpreter)
 file(TO_CMAKE_PATH "${Python3_EXECUTABLE}" python_executable_path)
 target_compile_definitions(AutomationContractTest PRIVATE
@@ -115,12 +113,6 @@ if (WIN32)
 endif()
 set_target_properties(BuiltinAcceptanceTest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_CURRENT_BINARY_DIR}/builtin-acceptance-test>"
-)
-# configure_file tracks changes to the manifest even when no C++ file changed.
-configure_file(
-    "${CMAKE_CURRENT_SOURCE_DIR}/../tools/scheduled-shutdown/orchestrate-tool.json"
-    "${CMAKE_CURRENT_BINARY_DIR}/builtin-acceptance-test/tools/scheduled-shutdown/orchestrate-tool.json"
-    COPYONLY
 )
 add_test(NAME builtin_acceptance COMMAND BuiltinAcceptanceTest)
 set_tests_properties(builtin_acceptance PROPERTIES
@@ -208,12 +200,6 @@ if (WIN32)
         add_test(NAME update_startup COMMAND "${WINDOWS_POWERSHELL}" -NoProfile -File "${CMAKE_CURRENT_SOURCE_DIR}/Test-UpdateStartup.ps1"
             -Application "$<TARGET_FILE:Orchestrate>")
         set_tests_properties(update_startup PROPERTIES ENVIRONMENT "PATH=${test_path};QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
-        add_test(NAME shutdown_process_identity
-            COMMAND "${WINDOWS_POWERSHELL}" -NoProfile -File "${CMAKE_CURRENT_SOURCE_DIR}/Test-ShutdownProcessIdentity.ps1")
-        add_test(NAME shutdown_result_codes COMMAND "${WINDOWS_POWERSHELL}" -NoProfile -File "${CMAKE_CURRENT_SOURCE_DIR}/Test-ShutdownResultCodes.ps1")
-        add_test(NAME shutdown_task_settings COMMAND "${WINDOWS_POWERSHELL}" -NoProfile -File "${CMAKE_CURRENT_SOURCE_DIR}/Test-ShutdownTaskSettings.ps1")
-        add_test(NAME shutdown_disable
-            COMMAND "${WINDOWS_POWERSHELL}" -NoProfile -File "${CMAKE_CURRENT_SOURCE_DIR}/Test-ShutdownDisable.ps1")
     endif()
 endif()
 
@@ -241,7 +227,6 @@ add_test(NAME workspace_navigation COMMAND WorkspaceNavigationTest -o "${CMAKE_C
 set_tests_properties(workspace_navigation PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;PATH=${test_path}" TIMEOUT 90)
 
 add_executable(HomePageTest test_home_page.cpp)
-stage_example_adapter(HomePageTest)
 add_dependencies(HomePageTest OrchestrateMath)
 add_custom_command(TARGET HomePageTest POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:OrchestrateMath>" "$<TARGET_FILE_DIR:HomePageTest>/OrchestrateMath.exe")
 target_include_directories(HomePageTest PRIVATE ../src)
@@ -294,6 +279,12 @@ foreach(application_test AutomationContractTest BuiltinAcceptanceTest HeadingTex
         ClipboardTest GitHistoryTest WorkspaceNavigationTest ConfigurableToolsTest)
     target_link_libraries(${application_test} PRIVATE OrchestrateApplication)
 endforeach()
+
+add_executable(ToolLibraryTest test_tool_library.cpp)
+target_link_libraries(ToolLibraryTest PRIVATE OrchestrateApplication Qt6::Sql Qt6::Network Qt6::Test z)
+set_target_properties(ToolLibraryTest PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_CURRENT_BINARY_DIR}/tool-library-test>")
+add_test(NAME tool_library COMMAND ToolLibraryTest -o "${CMAKE_CURRENT_BINARY_DIR}/tool-library-test/results.txt,txt" -o -,txt)
+set_tests_properties(tool_library PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;PATH=${test_path}" TIMEOUT 60)
 
 add_executable(SkinLibraryTest test_skin_library.cpp)
 target_link_libraries(SkinLibraryTest PRIVATE OrchestrateUi Qt6::Test)

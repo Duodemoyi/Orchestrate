@@ -298,7 +298,7 @@ bool ManifestParser::save(AppDatabase &database, int toolId, Manifest manifest,
     if (current.id > 0) {
         manifest.tool.id = current.id;
         manifest.tool.groupId = current.groupId;
-        manifest.tool.builtin = current.builtin || manifest.tool.builtin;
+        manifest.tool.builtin = false;
         commands = database.toolCommands(current.id, &readError);
         if (!readError.isEmpty()) {
             if (errorMessage) *errorMessage = readError;
@@ -306,13 +306,13 @@ bool ManifestParser::save(AppDatabase &database, int toolId, Manifest manifest,
         }
     } else {
         manifest.tool.id = 0;
+        manifest.tool.builtin = false;
     }
     auto plan = CommandIdentityReconciler().plan(current, commands, manifest);
     if (current.id == 0 || manifest.groupOverride) {
         plan.groupOverride = true;
         plan.groupId = manifest.tool.groupId;
         plan.groupName = manifest.group;
-        plan.rememberBuiltinGroup = manifest.rememberBuiltinGroup;
     }
     return database.saveManifestUpdate(plan, savedToolId, errorMessage);
 }

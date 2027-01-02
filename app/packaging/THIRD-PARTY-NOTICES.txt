@@ -18,11 +18,13 @@ third-party attribution metadata and license notices from the corresponding
 source distributions. These collections also describe optional Qt components
 which are not necessarily present in this package.
 
-MinGW-w64/GCC shared runtime libraries accompany the Qt MinGW build.
+MinGW-w64/GCC shared runtime libraries and static zlib (copyright Jean-loup Gailly
+and Mark Adler) accompany the Qt MinGW build.
 The GCC Runtime Library Exception applies where specified by the upstream
 runtime licenses. Original notices are included in licenses/mingw/.
 https://gcc.gnu.org/onlinedocs/libstdc++/manual/license.html
 https://www.mingw-w64.org/
+https://zlib.net/
 
 Formula previews use MicroTeX (MIT, copyright Nano Michael) and tinyxml2 (zlib,
 copyright Lee Thomason), statically linked into the separate OrchestrateMath worker.

@@ -35,8 +35,7 @@ public:
     bool canRun(int toolId, const AppDatabase::ToolCommand &command) const;
     RunId activeRun(int toolId) const { return activeRuns_.value(toolId); }
     bool findTool(int toolId, AppDatabase::AutomationTool *tool) const;
-    void syncBuiltinTools();
-    static QString examplePath();
+    void relocatePortableTools();
     using StateCallback = std::function<void(bool, const QJsonObject &, const QString &)>;
     using OptionsCallback = std::function<void(bool, const QList<CommandParameters::Option> &, const QString &)>;
     void readFormState(QObject *context, const AppDatabase::AutomationTool &tool, StateCallback callback);

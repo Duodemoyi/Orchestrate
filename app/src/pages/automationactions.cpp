@@ -5,7 +5,9 @@
 #include "automation/discoverydialog.h"
 #include "automation/toolconfiguration.h"
 #include "automation/tooleditor.h"
+#include "automation/toollibrary.h"
 #include "ui/theme.h"
+#include <QCheckBox>
 #include <QDialogButtonBox>
 #include <QInputDialog>
 #include <QLabel>
@@ -29,37 +31,6 @@ bool AutomationPage::canEditTool(int toolId)
     return true;
 }
 
-void AutomationPage::importExample()
-{
-    const auto path = AutomationService::examplePath();
-    QByteArray data;
-    QString error;
-    ParsedManifest manifest;
-    if (!readManifest(path, &data, &error) || !parseManifest(data, path, {}, &manifest, &error)) {
-        showError(error);
-        return;
-    }
-    const auto identity = ToolIdentity::fromTool(manifest.tool);
-    const auto available = [&]() {
-        const auto tools = database_->automationTools(0, &error);
-        if (!error.isEmpty()) { showError(error); return false; }
-        for (const auto &tool : tools) {
-            if (ToolIdentity::fromTool(tool) == identity) {
-                emit toolOpenRequested(identity);
-                return false;
-            }
-        }
-        return true;
-    };
-    if (!available() || !confirmManifestUpdate({}, manifest) || !available()) return;
-    int savedId = 0;
-    if (!ManifestParser::save(*database_, 0, manifest, &savedId, &error)) {
-        showError(error);
-        return;
-    }
-    emit toolOpenRequested(identity);
-}
-
 void AutomationPage::discoverCommands(int toolId)
 {
     AppDatabase::AutomationTool tool;
@@ -78,7 +49,7 @@ void AutomationPage::discoverCommands(int toolId)
         declaredGroup = manifest.group;
         manifest.tool.id = source.id;
         manifest.tool.groupId = source.groupId;
-        manifest.tool.builtin = source.builtin;
+        manifest.tool.builtin = false;
         if (!source.id && !source.groupId && !manifest.group.isEmpty()) {
             for (const auto &group : database_->toolGroups()) {
                 if (group.name == manifest.group) {
@@ -92,12 +63,43 @@ void AutomationPage::discoverCommands(int toolId)
         return true;
     };
     QString error;
-    const auto groups = database_->toolGroups(&error, true);
+    const auto loadNormalizedGroups = [this](QString *err) {
+        auto list = database_->toolGroups(err, true);
+        for (auto &g : list) {
+            if (g.id == 0) g.name = ungroupedName();
+        }
+        return list;
+    };
+    const auto groups = loadNormalizedGroups(&error);
     if (!error.isEmpty()) {
         showError(error);
         return;
     }
-    DiscoveryDialog dialog(tool, this, parse, ManifestTarget::prepare, {}, groups);
+    ToolLibraryWidget::Callbacks libraryCallbacks;
+    if (toolId == 0 && toolLibrary_) {
+        auto findLibRow = [this](const QString &externalId) -> std::optional<AppDatabase::AutomationTool> {
+            QString readErr;
+            for (const auto &c : database_->automationTools(0, &readErr)) {
+                if (c.externalId == externalId && isLibraryToolRegistration(c)) return c;
+            }
+            return std::nullopt;
+        };
+        libraryCallbacks.isRegistered = [findLibRow](const QString &id) { return findLibRow(id).has_value(); };
+        libraryCallbacks.isToolBusy = [this, findLibRow](const QString &id) {
+            const auto row = findLibRow(id);
+            return row && (manifestReadsInFlight_.contains(row->id) || service_->busy(row->id));
+        };
+        libraryCallbacks.registeredDisplayName = [findLibRow](const QString &id) {
+            const auto row = findLibRow(id);
+            return row ? row->name : QString();
+        };
+        libraryCallbacks.listGroups = [loadNormalizedGroups] { QString err; return loadNormalizedGroups(&err); };
+        libraryCallbacks.installPrepared = [this](const PreparedToolPackage &p, int g, QString *e) { return installLibraryPackage(p, g, e); };
+        libraryCallbacks.registerInstalled = [this](const InstalledLibraryTool &i, int g, QString *e) { return registerLocalLibraryTool(i, g, e); };
+        libraryCallbacks.uninstallTool = [this](const QString &id, const QString &n, bool s, QString *e) { return uninstallLibraryTool(id, n, s, e); };
+    }
+    DiscoveryDialog dialog(tool, this, parse, ManifestTarget::prepare, {}, groups,
+                           toolId == 0 ? toolLibrary_ : nullptr, std::move(libraryCallbacks));
     if (dialog.exec() != QDialog::Accepted) return;
 
     ParsedManifest manifest;
@@ -152,6 +154,180 @@ void AutomationPage::discoverCommands(int toolId)
     }
     service_->invalidate(savedId);
     loadAll(savedId);
+}
+
+bool AutomationPage::commitLibraryManifest(
+    ParsedManifest manifest, int targetGroupId,
+    const std::function<bool(int targetId, const ParsedManifest &manifest, int *savedId, QString *error)> &commit,
+    QString *error)
+{
+    if (error) error->clear();
+    if (!database_) { if (error) *error = QStringLiteral("数据库未连接。"); return false; }
+    manifest.tool.builtin = false;
+    manifest.tool.id = 0;
+
+    const ToolIdentity identity = ToolIdentity::fromTool(manifest.tool);
+    auto matchIdentity = [&](AppDatabase::AutomationTool *matched, int *count, QString *err) {
+        *matched = {};
+        *count = 0;
+        const auto tools = database_->automationTools(0, err);
+        if (err && !err->isEmpty()) return false;
+        for (const auto &c : tools) {
+            if (ToolIdentity::fromTool(c) == identity) { *matched = c; ++(*count); }
+        }
+        return true;
+    };
+
+    QString readErr;
+    AppDatabase::AutomationTool current;
+    int matches = 0;
+    if (!matchIdentity(&current, &matches, &readErr)) { if (error) *error = readErr; return false; }
+    if (matches > 1) { if (error) *error = QStringLiteral("本地存在多个同标识工具注册，无法自动匹配。"); return false; }
+    const int targetId = current.id;
+    if (targetId > 0) {
+        if (manifestReadsInFlight_.contains(targetId) || service_->busy(targetId)) {
+            if (error) *error = QStringLiteral("此工具正在运行或读取声明，请结束后再操作。");
+            return false;
+        }
+    } else {
+        manifest.tool.groupId = qMax(0, targetGroupId);
+        if (targetGroupId >= 0) manifest.group.clear();
+    }
+
+    if (!confirmManifestUpdate(current, manifest)) return false;
+
+    AppDatabase::AutomationTool latest;
+    int latestMatches = 0;
+    if (!matchIdentity(&latest, &latestMatches, &readErr)) { if (error) *error = readErr; return false; }
+    if (latestMatches > 1 || latest.id != targetId
+        || (targetId > 0 && (manifestReadsInFlight_.contains(targetId) || service_->busy(targetId)))) {
+        if (error) *error = QStringLiteral("工具状态或注册已变化，已取消本次操作。");
+        return false;
+    }
+
+    int savedId = 0;
+    if (!commit(targetId, manifest, &savedId, error)) return false;
+    service_->invalidate(savedId);
+    loadAll(savedId);
+    service_->refreshStateForTool(savedId);
+    return true;
+}
+
+bool AutomationPage::installLibraryPackage(const PreparedToolPackage &prepared,
+                                           int targetGroupId, QString *error)
+{
+    if (!toolLibrary_) { if (error) *error = QStringLiteral("工具库未初始化。"); return false; }
+    return commitLibraryManifest(prepared.manifest, targetGroupId,
+        [this, &prepared](int targetId, const ParsedManifest &manifest, int *savedId, QString *err) {
+            return toolLibrary_->commitPrepared(prepared, err, [&](QString *saveErr) {
+                return ManifestParser::save(*database_, targetId, manifest, savedId, saveErr);
+            });
+        }, error);
+}
+
+bool AutomationPage::registerLocalLibraryTool(const InstalledLibraryTool &installed,
+                                              int targetGroupId, QString *error)
+{
+    QByteArray data;
+    ParsedManifest manifest;
+    if (!readManifest(installed.manifestAbsolutePath, &data, error)
+        || !parseManifest(data, installed.manifestAbsolutePath, {}, &manifest, error)) return false;
+    if (manifest.tool.externalId != installed.id || manifest.tool.targetType != QLatin1String("windows-local")) {
+        if (error) *error = QStringLiteral("本地工具声明与工具包标识不一致。");
+        return false;
+    }
+    return commitLibraryManifest(std::move(manifest), targetGroupId,
+        [this](int targetId, const ParsedManifest &m, int *savedId, QString *err) {
+            return ManifestParser::save(*database_, targetId, m, savedId, err);
+        }, error);
+}
+
+bool AutomationPage::uninstallLibraryTool(const QString &id, const QString &displayName,
+                                          bool hasState, QString *error)
+{
+    if (error) error->clear();
+    if (!toolLibrary_ || !database_) {
+        if (error) *error = QStringLiteral("工具库未初始化。");
+        return false;
+    }
+
+    const auto findLibraryRegistration = [&](AppDatabase::AutomationTool *out, int *matchCount, QString *err) -> bool {
+        *out = {};
+        *matchCount = 0;
+        const auto tools = database_->automationTools(0, err);
+        if (err && !err->isEmpty()) return false;
+        for (const auto &candidate : tools) {
+            if (candidate.externalId == id && isLibraryToolRegistration(candidate)) {
+                *out = candidate;
+                ++(*matchCount);
+            }
+        }
+        return true;
+    };
+
+    QString readError;
+    AppDatabase::AutomationTool registered;
+    int matchCount = 0;
+    if (!findLibraryRegistration(&registered, &matchCount, &readError)) {
+        if (error) *error = readError;
+        return false;
+    }
+    if (matchCount > 1) {
+        if (error) *error = QStringLiteral("存在多个指向同一工具库目录的注册记录，请先手动整理后再卸载。");
+        return false;
+    }
+    if (registered.id > 0 && (manifestReadsInFlight_.contains(registered.id) || service_->busy(registered.id))) {
+        if (error) *error = QStringLiteral("此工具的命令正在运行或等待最终结果，请结束后再卸载。");
+        return false;
+    }
+
+    QMessageBox prompt(QMessageBox::Question, QStringLiteral("卸载工具"),
+                       QStringLiteral("确定卸载「%1」吗？\n将移除工作台中的注册信息，并删除程序目录中的工具文件。").arg(displayName),
+                       QMessageBox::Yes | QMessageBox::Cancel, this);
+    prompt.setObjectName(QStringLiteral("toolUninstallConfirmation"));
+    prompt.setTextFormat(Qt::PlainText);
+    auto *confirm = prompt.button(QMessageBox::Yes);
+    confirm->setText(QStringLiteral("卸载"));
+    confirm->setObjectName(QStringLiteral("toolUninstallConfirm"));
+    UiTheme::setRole(confirm, "danger");
+    auto *cancel = prompt.button(QMessageBox::Cancel);
+    cancel->setText(QStringLiteral("取消"));
+    prompt.setDefaultButton(QMessageBox::Cancel);
+    prompt.setEscapeButton(QMessageBox::Cancel);
+
+    QCheckBox *removeStateCheck = nullptr;
+    if (hasState) {
+        removeStateCheck = new QCheckBox(QStringLiteral("同时删除该工具保存的状态数据（state）"), &prompt);
+        removeStateCheck->setObjectName(QStringLiteral("toolUninstallRemoveState"));
+        removeStateCheck->setChecked(false);
+        prompt.setCheckBox(removeStateCheck);
+    }
+    if (prompt.exec() != QMessageBox::Yes) return false;
+    const bool removeState = removeStateCheck && removeStateCheck->isChecked();
+
+    AppDatabase::AutomationTool latestRegistered;
+    int latestMatchCount = 0;
+    if (!findLibraryRegistration(&latestRegistered, &latestMatchCount, &readError)) {
+        if (error) *error = readError;
+        return false;
+    }
+    if (latestMatchCount > 1 || latestRegistered.id != registered.id
+        || (registered.id > 0 && (manifestReadsInFlight_.contains(registered.id) || service_->busy(registered.id)))) {
+        if (error) *error = QStringLiteral("工具状态或注册已变化，已取消卸载。");
+        return false;
+    }
+
+    const bool removed = toolLibrary_->removeTool(id, removeState, error, [&](QString *regErr) {
+        if (registered.id <= 0) return true;
+        if (!database_->deleteAutomationTool(registered.id, regErr)) return false;
+        service_->invalidate(registered.id, true);
+        return true;
+    });
+    if (!removed) return false;
+
+    if (selectedToolId_ == registered.id) tree_->setCurrentItem(nullptr);
+    loadAll();
+    return true;
 }
 
 bool AutomationPage::saveUserCommands(int toolId, const QList<AppDatabase::ToolCommand> &commands)
@@ -227,16 +403,20 @@ bool AutomationPage::confirmManifestUpdate(const AppDatabase::AutomationTool &cu
     QDialog dialog(this);
     dialog.setObjectName("manifestUpdatePreview");
     dialog.setWindowTitle(current.id == 0 ? QStringLiteral("确认导入工具")
-        : current.builtin ? QStringLiteral("恢复默认配置") : QStringLiteral("核对声明更新"));
+        : QStringLiteral("核对声明更新"));
     auto *layout = new QVBoxLayout(&dialog);
     layout->addWidget(ToolEditor::hint(current.id == 0
         ? QStringLiteral("首次导入也必须核对完整声明与身份诊断；确认后才会保存。")
         : QStringLiteral("核对当前配置与声明内容。普通重复导入保留用户分组，身份歧义会默认关闭相关提醒。")));
     auto *split = new QSplitter(&dialog);
-    QString incoming = ToolConfiguration::description(plan.tool, plan.commands);
+    const QString currentGroupLabel = current.id > 0 ? groupLabelForId(current.groupId) : QString();
+    const QString incomingGroupLabel = plan.tool.groupId > 0
+        ? groupLabelForId(plan.tool.groupId)
+        : (!manifest.group.isEmpty() ? QStringLiteral("%1（自动匹配或新建）").arg(manifest.group) : ungroupedName());
+    QString incoming = ToolConfiguration::description(plan.tool, plan.commands, incomingGroupLabel);
     if (!manifest.group.isEmpty()) incoming += QStringLiteral("\n声明分组：%1").arg(manifest.group);
     const QStringList contents {current.id == 0 ? QStringLiteral("尚未接入工具（首次导入）")
-        : ToolConfiguration::description(current, currentCommands), incoming};
+        : ToolConfiguration::description(current, currentCommands, currentGroupLabel), incoming};
     int i = 0;
     for (const auto &title : {QStringLiteral("当前配置"), QStringLiteral("声明配置")}) {
         auto *column = new QWidget(split);
@@ -257,7 +437,8 @@ bool AutomationPage::confirmManifestUpdate(const AppDatabase::AutomationTool &cu
     issues->setVisible(!issueMessages.isEmpty());
     layout->addWidget(issues);
     auto *buttons = new QDialogButtonBox(&dialog);
-    auto *cancel = buttons->addButton(QStringLiteral("保留当前配置"), QDialogButtonBox::RejectRole);
+    auto *cancel = buttons->addButton(current.id == 0 ? QStringLiteral("取消导入")
+        : QStringLiteral("保留当前配置"), QDialogButtonBox::RejectRole);
     auto *apply = buttons->addButton(current.id == 0 ? QStringLiteral("确认导入")
         : QStringLiteral("替换为声明配置"), QDialogButtonBox::AcceptRole);
     cancel->setDefault(true);
@@ -477,12 +658,15 @@ void AutomationPage::finishManifestReload(const AppDatabase::AutomationTool &too
 void AutomationPage::deleteTool()
 {
     AppDatabase::AutomationTool tool;
-    if (database_ == nullptr || !findTool(selectedToolId_, &tool) || tool.builtin) {
+    if (database_ == nullptr || !findTool(selectedToolId_, &tool)) {
         return;
     }
     if (!canEditTool(tool.id)) return;
-    if (QMessageBox::question(this, QStringLiteral("移除工具注册"),
-                              QStringLiteral("只会移除 Orchestrate 中的注册关系，不会删除工具文件。确定继续吗？"),
+    QString message = QStringLiteral("只会移除 Orchestrate 中的注册关系，不会删除工具文件。确定继续吗？");
+    if (isLibraryToolRegistration(tool)) {
+        message = QStringLiteral("只会移除 Orchestrate 中的注册关系，程序目录中的工具文件会保留。\n如需彻底删除文件，请在左侧右键选择「卸载工具…」，或在「接入工具 → 工具库」中卸载。确定继续吗？");
+    }
+    if (QMessageBox::question(this, QStringLiteral("移除工具注册"), message,
                               QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
         != QMessageBox::Yes) {
         return;

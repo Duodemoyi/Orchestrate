@@ -11,6 +11,10 @@
 #include "automation/manifestparser.h"
 #include "automation/automationservice.h"
 
+struct InstalledLibraryTool;
+struct PreparedToolPackage;
+class ToolLibrary;
+
 class QFrame;
 class QLabel;
 class QListWidget;
@@ -29,15 +33,16 @@ class AutomationPage final : public QWidget
 
 public:
     explicit AutomationPage(AppDatabase *database, QWidget *parent = nullptr,
-                            AutomationService *service = nullptr, int restoredTool = 0);
+                            AutomationService *service = nullptr, int restoredTool = 0,
+                            ToolLibrary *toolLibrary = nullptr);
     bool readingManifest() const { return !manifestReadsInFlight_.isEmpty(); }
+    ToolLibrary *toolLibrary() const { return toolLibrary_; }
 
     // Re-read every registered tool state once when the application starts.
     // This is intentionally separate from showing/restoring the tray window.
     void refreshAllStates();
     bool hasRunningCommands() const;
     void reportNotificationUnavailable();
-    void importExample();
     bool showToolOverview(const ToolIdentity &identity, QString *errorMessage = nullptr);
     int currentToolId() const { return selectedToolId_; }
 
@@ -54,6 +59,7 @@ protected:
 private:
     friend class AutomationContractTest;
     friend class ConfigurableToolsTest;
+    friend class ToolLibraryTest;
     static constexpr int kGroupItem = 1;
     static constexpr int kToolItem = 2;
     static constexpr int kHasStateFileRole = Qt::UserRole + 2;
@@ -66,6 +72,9 @@ private:
     void updateToolIcon(int toolId);
     void updateToolIcon(QTreeWidgetItem *item);
     QString ungroupedName() const;
+    QString groupLabelForId(int groupId) const;
+    bool isLibraryToolRegistration(const AppDatabase::AutomationTool &tool,
+                                   InstalledLibraryTool *installed = nullptr) const;
     bool findTool(int toolId, AppDatabase::AutomationTool *tool) const;
 
     void loadToolDetails(int toolId);
@@ -80,6 +89,12 @@ private:
     bool canEditTool(int toolId);
     bool confirmManifestUpdate(const AppDatabase::AutomationTool &current, const ParsedManifest &manifest);
     void discoverCommands(int toolId = 0);
+    bool commitLibraryManifest(ParsedManifest manifest, int targetGroupId,
+                               const std::function<bool(int targetId, const ParsedManifest &manifest, int *savedId, QString *error)> &commit,
+                               QString *error);
+    bool installLibraryPackage(const PreparedToolPackage &prepared, int targetGroupId, QString *error);
+    bool registerLocalLibraryTool(const InstalledLibraryTool &installed, int targetGroupId, QString *error);
+    bool uninstallLibraryTool(const QString &id, const QString &displayName, bool hasState, QString *error);
     void finishManifestReload(const AppDatabase::AutomationTool &tool, const QByteArray &data);
     bool readManifest(const QString &sourcePath,
                       QByteArray *data,
@@ -115,6 +130,7 @@ private:
 
     QLabel *toolName_ = nullptr;
     QLabel *toolSource_ = nullptr;
+    QLabel *missingDeclarationBanner_ = nullptr;
     QPushButton *reloadManifestButton_ = nullptr;
     QPushButton *deleteToolButton_ = nullptr;
 
@@ -138,6 +154,7 @@ private:
 
     AppDatabase *database_ = nullptr;
     AutomationService *service_ = nullptr;
+    ToolLibrary *toolLibrary_ = nullptr;
     bool restoringTool_ = false;
     int selectedGroupId_ = 0;
     int selectedToolId_ = 0;

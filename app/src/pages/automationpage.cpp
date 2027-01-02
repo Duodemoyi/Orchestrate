@@ -2,6 +2,8 @@
 #include "widgets/workspacesplitter.h"
 #include "automationpage.h"
 #include "automation/commandpresentation.h"
+#include "automation/githubdeviceauth.h"
+#include "automation/toollibrary.h"
 #include "automation/toolstate.h"
 #include "data/toolidentity.h"
 #include "widgets/treeaccessibility.h"
@@ -197,11 +199,20 @@ QWidget *makeCommandRow(const AppDatabase::ToolCommand &command, QWidget *parent
 
 } // namespace
 
-AutomationPage::AutomationPage(AppDatabase *database, QWidget *parent, AutomationService *service, int restoredTool)
+AutomationPage::AutomationPage(AppDatabase *database, QWidget *parent, AutomationService *service,
+                               int restoredTool, ToolLibrary *toolLibrary)
     : QWidget(parent)
     , database_(database)
 {
     service_ = service ? service : new AutomationService(database, this);
+    if (toolLibrary) {
+        toolLibrary_ = toolLibrary;
+    } else {
+        auto *auth = new GitHubDeviceAuth(ToolLibrary::defaultRepository(), this);
+        toolLibrary_ = new ToolLibrary(
+            QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("tools")),
+            auth, this);
+    }
     connect(service_, &AutomationService::desktopNotificationRequested, this, &AutomationPage::desktopNotificationRequested);
     connect(service_, &AutomationService::errorOccurred, this, &AutomationPage::showError);
     connect(service_, &AutomationService::stateLoading, this, [this](int id, const QString &channel) {
@@ -234,7 +245,7 @@ AutomationPage::AutomationPage(AppDatabase *database, QWidget *parent, Automatio
     auto *importButton = new QPushButton(QStringLiteral("接入工具"), this);
     importButton->setObjectName(QStringLiteral("registerTool"));
     UiTheme::setRole(importButton, "primary");
-    importButton->setToolTip(QStringLiteral("从本地、WSL 或 SSH 的 JSON 声明接入工具与命令。"));
+    importButton->setToolTip(QStringLiteral("从工具库下载工具，或通过本地、WSL、SSH 的 JSON 声明接入。"));
     connect(importButton, &QPushButton::clicked, this, [this] { discoverCommands(); });
     toolbar->addWidget(importButton);
 
@@ -362,6 +373,12 @@ AutomationPage::AutomationPage(AppDatabase *database, QWidget *parent, Automatio
     deleteToolButton_->setObjectName(QStringLiteral("dangerButton"));
     headerRow->addWidget(deleteToolButton_);
     headerLayout->addLayout(headerRow);
+    missingDeclarationBanner_ = new QLabel(headerCard);
+    missingDeclarationBanner_->setObjectName(QStringLiteral("missingDeclarationBanner"));
+    missingDeclarationBanner_->setTextFormat(Qt::PlainText);
+    missingDeclarationBanner_->setWordWrap(true);
+    missingDeclarationBanner_->hide();
+    headerLayout->addWidget(missingDeclarationBanner_);
     columnLayout->addWidget(headerCard);
 
     // Current state.
@@ -508,8 +525,8 @@ AutomationPage::AutomationPage(AppDatabase *database, QWidget *parent, Automatio
     connect(deleteToolButton_, &QPushButton::clicked, this, &AutomationPage::deleteTool);
     connect(commandList_, &QListWidget::itemActivated, this, &AutomationPage::runCommand);
 
-    // A resident service has already synchronized tools and started state reads.
-    if (!service) service_->syncBuiltinTools();
+    // A resident service has already relocated portable tools and started state reads.
+    if (!service) service_->relocatePortableTools();
     restoringTool_ = restoredTool > 0;
     loadAll(restoredTool);
     restoringTool_ = false;
@@ -520,6 +537,33 @@ QString AutomationPage::ungroupedName() const
 {
     const QString name = database_ != nullptr ? database_->setting(kUngroupedNameKey).trimmed() : QString();
     return name.isEmpty() ? QStringLiteral("未分组") : name;
+}
+
+QString AutomationPage::groupLabelForId(int groupId) const
+{
+    if (groupId <= 0) return ungroupedName();
+    if (!database_) return QString::number(groupId);
+    for (const auto &group : database_->toolGroups()) {
+        if (group.id == groupId) return group.name;
+    }
+    return QString::number(groupId);
+}
+
+bool AutomationPage::isLibraryToolRegistration(const AppDatabase::AutomationTool &tool,
+                                               InstalledLibraryTool *installed) const
+{
+    if (!toolLibrary_ || tool.targetType != QStringLiteral("windows-local")
+        || tool.externalId.isEmpty() || tool.registrationPath.isEmpty()) {
+        return false;
+    }
+    const auto found = toolLibrary_->installedTool(tool.externalId);
+    if (!found) return false;
+    if (QDir::cleanPath(found->manifestAbsolutePath).compare(
+            QDir::cleanPath(tool.registrationPath), Qt::CaseInsensitive) != 0) {
+        return false;
+    }
+    if (installed) *installed = *found;
+    return true;
 }
 
 bool AutomationPage::hasRunningCommands() const
@@ -734,14 +778,23 @@ void AutomationPage::showTreeContextMenu(const QPoint &position)
         if (!findTool(id, &tool)) return;
         if (!tool.statePath.isEmpty()) menu.addAction(QStringLiteral("刷新状态"), this, &AutomationPage::refreshState);
         if (tool.registrationPath.isEmpty()) {
-            if (!tool.builtin) menu.addAction(QStringLiteral("选择 JSON 声明…"), this, [this, id] { discoverCommands(id); });
+            menu.addAction(QStringLiteral("选择 JSON 声明…"), this, [this, id] { discoverCommands(id); });
         } else {
-            menu.addAction(tool.builtin ? QStringLiteral("恢复内置默认配置…")
-                : QStringLiteral("重新读取声明…"), this, &AutomationPage::reloadManifest);
+            menu.addAction(QStringLiteral("重新读取声明…"), this, &AutomationPage::reloadManifest);
         }
-        if (!tool.builtin) {
-            menu.addSeparator();
-            menu.addAction(QStringLiteral("移除注册"), this, &AutomationPage::deleteTool);
+        menu.addSeparator();
+        menu.addAction(QStringLiteral("移除注册"), this, &AutomationPage::deleteTool);
+        InstalledLibraryTool installed;
+        if (isLibraryToolRegistration(tool, &installed)) {
+            const QString toolExtId = installed.id;
+            const QString toolTitle = tool.name;
+            const bool hasState = installed.hasStateDirectory;
+            menu.addAction(QStringLiteral("卸载工具…"), this, [this, toolExtId, toolTitle, hasState] {
+                QString err;
+                if (!uninstallLibraryTool(toolExtId, toolTitle, hasState, &err) && !err.isEmpty()) {
+                    showError(err);
+                }
+            });
         }
     }
     menu.exec(tree_->viewport()->mapToGlobal(position));
@@ -772,8 +825,12 @@ void AutomationPage::showToolInformation(int toolId)
     };
     const bool wsl = tool.targetType == QStringLiteral("wsl");
     const bool ssh = tool.targetType == QStringLiteral("ssh");
-    addField(QStringLiteral("类型"), wsl ? QStringLiteral("WSL") : ssh ? QStringLiteral("SSH")
-        : tool.builtin ? QStringLiteral("内置工具") : QStringLiteral("本地工具"));
+    QString typeLabel = wsl ? QStringLiteral("WSL") : ssh ? QStringLiteral("SSH") : QStringLiteral("本地工具");
+    InstalledLibraryTool installed;
+    if (!wsl && !ssh && isLibraryToolRegistration(tool, &installed)) {
+        typeLabel = QStringLiteral("本地工具（工具库 v%1）").arg(installed.version);
+    }
+    addField(QStringLiteral("类型"), typeLabel);
     if (wsl) {
         addField(QStringLiteral("发行版"), tool.wslDistribution);
         addField(QStringLiteral("用户"), tool.wslUser);
@@ -852,10 +909,19 @@ void AutomationPage::showEmptyDetails(int groupId)
 {
     selectedToolId_ = 0;
     detailsStack_->setCurrentIndex(0);
+    int totalTools = 0;
+    for (int i = 0; i < tree_->topLevelItemCount(); ++i) {
+        totalTools += tree_->topLevelItem(i)->childCount();
+    }
     if (groupId < 0) {
-        emptyTitle_->setText(QStringLiteral("选择一个工具"));
-        emptyMessage_->setText(QStringLiteral("在左侧选择工具后，这里会显示它的当前状态和可运行的命令。\n"
-                                              "还没有工具时，点击左下方“接入工具”选择工具所在环境。"));
+        if (totalTools == 0) {
+            emptyTitle_->setText(QStringLiteral("还没有接入工具"));
+            emptyMessage_->setText(QStringLiteral("点击左下方“接入工具”，可从私有工具库浏览下载，或通过 JSON 声明手动接入本地、WSL 与 SSH 工具。"));
+        } else {
+            emptyTitle_->setText(QStringLiteral("选择一个工具"));
+            emptyMessage_->setText(QStringLiteral("在左侧选择工具后，这里会显示它的当前状态和可运行的命令。\n"
+                                                  "需要更多工具时，点击左下方“接入工具”从工具库下载或手动接入。"));
+        }
         return;
     }
     QTreeWidgetItem *item = tree_->currentItem();
@@ -863,7 +929,7 @@ void AutomationPage::showEmptyDetails(int groupId)
     emptyTitle_->setText(item != nullptr ? item->text(0) : ungroupedName());
     emptyMessage_->setText(count > 0
                                ? QStringLiteral("该组有 %1 个工具，在左侧选择一个工具查看详情。").arg(count)
-                               : QStringLiteral("该组还没有工具。选中它后点击“接入工具”，新工具会直接放入这个组。"));
+                               : QStringLiteral("该组还没有工具。选中它后点击左下方“接入工具”，新工具会直接放入这个组。"));
 }
 
 void AutomationPage::loadToolDetails(int toolId)
@@ -881,13 +947,30 @@ void AutomationPage::loadToolDetails(int toolId)
         : QStringLiteral("<qt>%1</qt>").arg(tool.description.toHtmlEscaped().replace(
             QLatin1Char('\n'), QStringLiteral("<br>"))));
     toolName_->setAccessibleDescription(tool.description);
-    toolSource_->setText(tool.targetType == QStringLiteral("wsl") ? QStringLiteral("WSL")
-                                                               : QStringLiteral("SSH"));
-    toolSource_->setVisible(tool.targetType == QStringLiteral("wsl") || tool.targetType == QStringLiteral("ssh"));
-    deleteToolButton_->setVisible(!tool.builtin);
+    InstalledLibraryTool installed;
+    if (tool.targetType == QStringLiteral("wsl")) {
+        toolSource_->setText(QStringLiteral("WSL"));
+        toolSource_->setVisible(true);
+    } else if (tool.targetType == QStringLiteral("ssh")) {
+        toolSource_->setText(QStringLiteral("SSH"));
+        toolSource_->setVisible(true);
+    } else if (isLibraryToolRegistration(tool, &installed)) {
+        toolSource_->setText(QStringLiteral("工具库 v%1").arg(installed.version));
+        toolSource_->setVisible(true);
+    } else {
+        toolSource_->hide();
+    }
+    const bool missingLocalDeclaration = tool.targetType == QStringLiteral("windows-local")
+        && !tool.registrationPath.isEmpty() && !QFileInfo::exists(tool.registrationPath);
+    if (missingLocalDeclaration) {
+        missingDeclarationBanner_->setText(
+            QStringLiteral("未找到该工具的声明文件（可能已在升级时移除或被移动）。如需继续使用可前往「接入工具 → 工具库」重新下载，或点击「移除注册」清理记录。"));
+    }
+    missingDeclarationBanner_->setVisible(missingLocalDeclaration);
+    deleteToolButton_->setVisible(true);
     reloadManifestButton_->setVisible(true);
     reloadManifestButton_->setText(tool.registrationPath.isEmpty() ? QStringLiteral("选择 JSON 声明…")
-        : tool.builtin ? QStringLiteral("恢复默认…") : QStringLiteral("重新读取声明…"));
+        : QStringLiteral("重新读取声明…"));
     stateSection_->setVisible(!tool.statePath.isEmpty());
 
     commandList_->clear();

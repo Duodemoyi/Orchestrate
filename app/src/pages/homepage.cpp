@@ -160,19 +160,19 @@ HomePage::Section HomePage::makeSection(RecentKind kind, const QString &title, c
     UiTheme::setRole(section.action, "quiet");
     auto *actions = new QHBoxLayout;
     actions->addWidget(section.action);
-    section.example = new QPushButton(project ? QStringLiteral("导入演示笔记") : QStringLiteral("导入示例工具"), statePage);
-    section.example->setObjectName(project ? "importDemoRecord" : "importExampleTool");
-    section.example->setToolTip(project ? QStringLiteral("新建示例项目，查看公式、插图和文字着色。")
-        : QStringLiteral("先预览再导入。运行示例需 Python 3.9 或更高版本，导入时不会运行命令。"));
-    UiTheme::setRole(section.example, "quiet");
-    connect(section.example, &QPushButton::clicked, this, [this, project] {
-        QString error;
-        if (!commitIfEditing(&error)) { showNavigationError(error); return; }
-        showNavigationError({});
-        if (project) emit demoRecordRequested();
-        else emit exampleToolRequested();
-    });
-    actions->addWidget(section.example);
+    if (project) {
+        section.example = new QPushButton(QStringLiteral("导入演示笔记"), statePage);
+        section.example->setObjectName("importDemoRecord");
+        section.example->setToolTip(QStringLiteral("新建示例项目，查看公式、插图和文字着色。"));
+        UiTheme::setRole(section.example, "quiet");
+        connect(section.example, &QPushButton::clicked, this, [this] {
+            QString error;
+            if (!commitIfEditing(&error)) { showNavigationError(error); return; }
+            showNavigationError({});
+            emit demoRecordRequested();
+        });
+        actions->addWidget(section.example);
+    }
     actions->addStretch();
     stateLayout->addLayout(actions);
     section.retry = new QPushButton(QStringLiteral("重试"), statePage);
@@ -201,7 +201,7 @@ void HomePage::reloadSection(const Section &section, RecentKind kind)
     QString error;
     const auto objects = database_->workspaceRepository().recentObjects(kind, &error);
     section.list->clear();
-    section.example->hide();
+    if (section.example) section.example->hide();
     if (!error.isEmpty()) {
         section.state->setText(QStringLiteral("读取失败：%1").arg(error));
         section.action->hide();
@@ -213,15 +213,9 @@ void HomePage::reloadSection(const Section &section, RecentKind kind)
     if (objects.isEmpty()) {
         section.state->setText(section.state->property("emptyText").toString());
         section.action->show();
-        if (kind == RecentKind::Project) {
+        if (kind == RecentKind::Project && section.example) {
             const auto projects = database_->projects(&error);
             section.example->setVisible(error.isEmpty() && projects.isEmpty());
-        } else {
-            const auto tools = database_->automationTools(0, &error);
-            const bool exists = std::any_of(tools.cbegin(), tools.cend(), [](const auto &tool) {
-                return tool.targetType == "windows-local" && tool.externalId == "example-adapter";
-            });
-            section.example->setVisible(error.isEmpty() && !exists);
         }
         section.stack->setCurrentWidget(section.state->parentWidget());
         return;
@@ -295,8 +289,10 @@ void HomePage::reload()
 {
     reloadSection(projects_, RecentKind::Project);
     reloadSection(tools_, RecentKind::Tool);
+    QString toolsError;
+    const bool noTools = database_->automationTools(0, &toolsError).isEmpty() && toolsError.isEmpty();
     quickActions_->setVisible(quickActions_->layout()
-        && (!projects_.example->isHidden() || !tools_.example->isHidden())
+        && ((projects_.example && !projects_.example->isHidden()) || noTools)
         && database_->setting("home.quick_actions_hidden") != "true");
 
     QString error;

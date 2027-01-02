@@ -365,13 +365,11 @@ bool ToolRepository::updateAutomationTool(AutomationTool tool, QString *errorMes
     if (!isOpen()) {
         return fail(errorMessage, QStringLiteral("数据库尚未打开。"));
     }
-    // Built-in ownership is app-managed, not part of the manifest. Startup sync
-    // may promote a registration, but reload/re-import must never demote one.
     QSqlQuery query(QSqlDatabase::database(connectionName_));
     query.prepare(QStringLiteral(
         "UPDATE automation_tools SET external_id = ?, name = ?, description = ?, target_type = ?, "
         "registration_path = ?, state_path = ?, ssh_host = ?, working_directory = ?, "
-        "builtin = MAX(builtin, ?), wsl_distribution = ?, wsl_user = ?, ssh_user = ?, customized = ?, environment = ? WHERE id = ?"));
+        "builtin = ?, wsl_distribution = ?, wsl_user = ?, ssh_user = ?, customized = ?, environment = ? WHERE id = ?"));
     query.addBindValue(text(tool.externalId));
     query.addBindValue(text(tool.name));
     query.addBindValue(text(tool.description));
@@ -757,14 +755,6 @@ bool ToolRepository::saveManifestUpdate(const ManifestUpdatePlan &plan,
     if (!synchronizeCommandPreferencesInTransaction(id, tool, errorMessage)) {
         database.rollback();
         return false;
-    }
-    if (plan.rememberBuiltinGroup
-        && (!plan.groupOverride || resolvedGroup <= 0
-            || !setSetting(QStringLiteral("automation.builtin_group_id"),
-                           QString::number(resolvedGroup), errorMessage))) {
-        database.rollback();
-        return fail(errorMessage, errorMessage && !errorMessage->isEmpty()
-            ? *errorMessage : QStringLiteral("内置工具分组标记无效。"));
     }
     if (!database.commit()) {
         const QString error = database.lastError().text();

@@ -24,6 +24,7 @@
 #include <QApplication>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QFontDatabase>
 #include <QLineEdit>
 #include <QInputMethodEvent>
 #include <QLabel>
@@ -141,6 +142,16 @@ private slots:
     void initTestCase()
     {
         QStandardPaths::setTestModeEnabled(true);
+#ifdef Q_OS_WIN
+        if (QGuiApplication::platformName() == QStringLiteral("offscreen")) {
+            const QDir fonts(QDir(qEnvironmentVariable("WINDIR")).filePath(QStringLiteral("Fonts")));
+            for (const auto &name : {QStringLiteral("msyh.ttc"), QStringLiteral("msyhbd.ttc"),
+                                     QStringLiteral("segoeui.ttf"), QStringLiteral("consola.ttf")}) {
+                QFontDatabase::addApplicationFont(fonts.filePath(name));
+            }
+            qApp->setFont(QFont(QStringLiteral("Microsoft YaHei"), 9));
+        }
+#endif
         UiTheme::install(*qApp);
         qApp->setOrganizationName(QStringLiteral("OrchestrateHome-%1").arg(QUuid::createUuid().toString(QUuid::Id128)));
         qApp->setApplicationName(QStringLiteral("OrchestrateHomeTests"));
@@ -171,12 +182,13 @@ private slots:
         auto *home = window.findChild<HomePage *>();
         QVERIFY(home && home->isVisible());
         const auto button = [&](const char *name) { return window.findChild<QPushButton *>(name); };
-        for (auto name : {"importDemoRecord", "importExampleTool", "quickClipboardHomeEnable",
+        for (auto name : {"importDemoRecord", "quickClipboardHomeEnable",
                           "screenOcrHomeEnable", "clipboardMonitorHomeEnable", "dismissHomeTips"}) {
             auto *action = button(name);
             QVERIFY(action && action->isVisible());
             QVERIFY(home->rect().contains(action->mapTo(home, action->rect().topRight())));
         }
+        QVERIFY(!button("importExampleTool"));
         QVERIFY(button("backupWorkspace") && button("restoreWorkspace"));
         QVERIFY(button("quickClipboardHomeEnable")->text().contains("Alt+D"));
         QVERIFY(button("screenOcrHomeEnable")->text().contains("Alt+S"));
@@ -227,31 +239,7 @@ private slots:
         QVERIFY(window.showHome());
         QTRY_VERIFY(home->isVisible());
         QVERIFY(!button("importDemoRecord")->isVisible());
-        QVERIFY(button("importExampleTool")->isVisible());
         QCOMPARE(database_->workspaceRepository().recentObjects(RecentKind::Project).size(), 1);
-        for (bool accept : {false, true}) {
-            bool previewed = false;
-            QTimer::singleShot(0, &window, [&] {
-                auto *preview = qobject_cast<QDialog *>(QApplication::activeModalWidget());
-                if (!preview) return;
-                previewed = preview->objectName() == "manifestUpdatePreview";
-                if (previewed && accept) preview->accept();
-                else preview->reject();
-            });
-            button("importExampleTool")->click();
-            QVERIFY(previewed);
-            QCOMPARE(database_->automationTools(0).size(), accept ? 1 : 0);
-        }
-        QTRY_COMPARE(window.currentPage(), WorkspacePage::Tools);
-        const auto tool = database_->automationTools(0).first();
-        QCOMPARE(tool.externalId, "example-adapter");
-        QVERIFY(!tool.builtin && QFileInfo::exists(tool.registrationPath));
-        QVERIFY(QFileInfo::exists(QDir(tool.workingDirectory).filePath("adapter.py")));
-        QCOMPARE(database_->toolCommands(tool.id).size(), 4);
-        QVERIFY(!window.findChild<AutomationPage *>()->hasRunningCommands());
-        QVERIFY(window.showHome());
-        QTRY_VERIFY(home->isVisible());
-        QVERIFY(!button("importExampleTool")->isVisible());
     }
 
     void backupAndRestoreDialogs()

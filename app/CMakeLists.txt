@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(Orchestrate VERSION 1.6.3 LANGUAGES CXX)
+project(Orchestrate VERSION 1.7.0 LANGUAGES CXX)
 
 option(ORCHESTRATE_DEV_BUILD "Use the development executable and display name" ON)
 if(ORCHESTRATE_DEV_BUILD)
@@ -142,9 +142,17 @@ add_library(OrchestrateAutomation STATIC
     src/automation/manifestparser.cpp src/automation/manifestparser.h
     src/automation/commandidentityreconciler.cpp src/automation/commandidentityreconciler.h
     src/automation/commandpresentation.cpp src/automation/commandpresentation.h
-    src/automation/runcoordinator.cpp src/automation/runcoordinator.h)
-target_link_libraries(OrchestrateAutomation PUBLIC OrchestrateData Qt6::Core)
-target_include_directories(OrchestrateAutomation PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    src/automation/runcoordinator.cpp src/automation/runcoordinator.h
+    src/automation/toollibraryhttp.h
+    src/automation/toollibrarycredentials.cpp src/automation/toollibrarycredentials.h
+    src/automation/githubdeviceauth.cpp src/automation/githubdeviceauth.h
+    src/automation/toolpackagearchive.cpp src/automation/toolpackagearchive.h
+    src/automation/toollibrary.cpp src/automation/toollibrary.h)
+target_link_libraries(OrchestrateAutomation PUBLIC OrchestrateData Qt6::Core Qt6::Network PRIVATE Qt6::Concurrent z)
+if(WIN32)
+    target_link_libraries(OrchestrateAutomation PRIVATE advapi32)
+endif()
+target_include_directories(OrchestrateAutomation PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src ${PROJECT_BINARY_DIR}/generated)
 
 add_library(OrchestrateNotifications STATIC
     src/platform/desktopnotifications.cpp src/platform/desktopnotifications.h)
@@ -179,6 +187,8 @@ add_library(OrchestrateApplication STATIC
     src/pages/automationpage.cpp
     src/pages/automationactions.cpp
     src/pages/automationpage.h
+    src/automation/toollibrarywidget.cpp
+    src/automation/toollibrarywidget.h
 )
 target_link_libraries(OrchestrateApplication PUBLIC
     OrchestrateData OrchestrateAutomation OrchestrateNotifications OrchestrateText
@@ -226,41 +236,17 @@ if (WIN32)
     )
 endif()
 
-# Ship exactly the shared local adapter and its manifest. The non-discovery
-# filename keeps the example opt-in even when built-in tools synchronize.
-set(adapter_source "${CMAKE_CURRENT_SOURCE_DIR}/../docs/examples/tool-adapter")
-function(stage_example_adapter target)
-    set(destination "$<TARGET_FILE_DIR:${target}>/tools/example-adapter")
-    add_custom_target(${target}ExampleAdapter
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${destination}"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${adapter_source}/adapter.py" "${destination}/adapter.py"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${adapter_source}/orchestrate-tool.json" "${destination}/example.json"
-        VERBATIM)
-    add_dependencies(${target} ${target}ExampleAdapter)
-endfunction()
-stage_example_adapter(Orchestrate)
-install(FILES "${adapter_source}/adapter.py" DESTINATION bin/tools/example-adapter)
-install(FILES "${adapter_source}/orchestrate-tool.json" DESTINATION bin/tools/example-adapter RENAME example.json)
-
-# 内置工具随程序一起放在 <程序目录>/tools/，Orchestrate 启动时自动同步。
-# 只复制脚本和声明，工具运行时写在 tools/<工具>/state/ 里的状态不会被覆盖。
-add_custom_target(SyncBuiltinTools
-    COMMAND ${CMAKE_COMMAND}
-            "-DTOOL_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tools"
-            "-DTOOL_DESTINATION=$<TARGET_FILE_DIR:Orchestrate>/tools"
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/SyncBuiltinTools.cmake"
+# Keep the updater script alongside the executable; tools are installed by the
+# user via the Tool Library or manual JSON registration rather than bundled.
+add_custom_target(SyncUpdater
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/updater" "$<TARGET_FILE_DIR:Orchestrate>/updater"
-    COMMENT "Syncing built-in tools and updater without runtime state"
+    COMMENT "Syncing portable updater script"
     VERBATIM
 )
-add_dependencies(Orchestrate SyncBuiltinTools)
+add_dependencies(Orchestrate SyncUpdater)
 
 install(TARGETS Orchestrate
     RUNTIME DESTINATION bin
-)
-install(DIRECTORY tools/
-    DESTINATION bin/tools
-    PATTERN "state" EXCLUDE
 )
 install(DIRECTORY updater/ DESTINATION bin/updater)
 

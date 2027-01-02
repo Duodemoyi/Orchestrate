@@ -3,6 +3,7 @@
 #include "commandidentityreconciler.h"
 #include "commandlaunch.h"
 #include "manifestparser.h"
+#include "toolpackagearchive.h"
 #include "toolstatereader.h"
 #include "optionssource.h"
 #include "processcapture.h"
@@ -11,12 +12,10 @@
 
 namespace {
 using ParsedManifest = ManifestParser::Manifest;
-const QString kBuiltinGroupName = QStringLiteral("系统工具");
 QString displayArgument(const QString &value)
 {
     return value.contains(QLatin1Char(' ')) ? QStringLiteral("\"%1\"").arg(value) : value;
 }
-
 } // namespace
 
 AutomationService::AutomationService(AppDatabase *database, QObject *parent)
@@ -195,114 +194,75 @@ void AutomationService::handleRunConverged(const RunId &id, RunOutcomeKind outco
     emit runChanged(toolId);
 }
 
-QString AutomationService::examplePath()
+void AutomationService::relocatePortableTools()
 {
-    return QDir(QCoreApplication::applicationDirPath()).filePath("tools/example-adapter/example.json");
-}
-
-void AutomationService::syncBuiltinTools()
-{
-    // Bundled declarations follow the portable application directory. Every
-    // insert, update and path migration uses the same identity/transaction path
-    // as an explicit import, while the page is refreshed once after syncing.
+    // Library-installed tools live in <appDir>/tools/<tool-id>/ with package.json.
+    // When the portable application directory is moved, update existing local
+    // registrations whose previous paths no longer exist without auto-importing
+    // unregistered folders or altering user groups/preferences.
     if (database_ == nullptr) return;
-    const QDir toolsDirectory(QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("tools")));
-    const QStringList folders = toolsDirectory.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
-    if (folders.isEmpty()) return;
+    const QString toolsRootPath = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("tools"));
+    const QFileInfo toolsRootInfo(toolsRootPath);
+    if (!toolsRootInfo.exists() || !toolsRootInfo.isDir() || ToolPackageArchive::hasReparseOrLink(toolsRootPath)) {
+        return;
+    }
+    const QDir toolsDirectory(toolsRootPath);
 
     QString error;
     const QList<AppDatabase::AutomationTool> tools = database_->automationTools(0, &error);
-    QStringList problems;
-    // Only relocate an already imported, bundled adapter. An unrelated
-    // registration with the same id belongs to its owner.
+    if (!error.isEmpty()) return;
+
     for (const auto &tool : tools) {
-        if (tool.externalId != "example-adapter" || tool.targetType != "windows-local"
-            || !QDir::fromNativeSeparators(tool.registrationPath).endsWith("/tools/example-adapter/example.json")
-            || tool.registrationPath == examplePath()) continue;
-        const auto oldDir = QFileInfo(tool.registrationPath).absolutePath();
-        if (tool.workingDirectory != oldDir || tool.statePath != oldDir + "/state/current.json") continue;
-        auto relocated = tool;
-        relocated.registrationPath = examplePath();
-        relocated.workingDirectory = QFileInfo(examplePath()).absolutePath();
-        relocated.statePath = relocated.workingDirectory + "/state/current.json";
-        if (!database_->updateAutomationTool(relocated, &error)) problems.append(error);
-    }
-    for (const QString &folder : folders) {
+        if (tool.targetType != QStringLiteral("windows-local")
+            || tool.registrationPath.isEmpty()
+            || QFileInfo::exists(tool.registrationPath)
+            || !ToolPackageArchive::isValidToolId(tool.externalId)) {
+            continue;
+        }
+        const QString normalizedOld = QDir::fromNativeSeparators(QDir::cleanPath(tool.registrationPath));
+        const QString marker = QStringLiteral("/tools/") + tool.externalId + QLatin1Char('/');
+        const int idx = normalizedOld.lastIndexOf(marker, -1, Qt::CaseInsensitive);
+        if (idx < 0) continue;
+
+        const QString relManifest = normalizedOld.mid(idx + marker.size());
+        if (!ToolPackageArchive::isSafeRelativePath(relManifest)) continue;
+
+        const QString newToolPath = toolsDirectory.filePath(tool.externalId);
+        ToolPackageArchive::PackageMetadata meta;
+        if (!ToolPackageArchive::readPackageMetadata(newToolPath, tool.externalId, &meta)) continue;
+        if (meta.manifestRelativePath != relManifest) continue;
+        if (ToolPackageArchive::hasReparseAlongRelativePath(newToolPath, relManifest)) continue;
+
+        const QString manifestFullPath = QDir(newToolPath).filePath(relManifest);
+        const QString oldRoot = normalizedOld.left(idx + marker.size() - 1);
+        const QString newRoot = QDir::fromNativeSeparators(QDir::cleanPath(newToolPath));
+        if (oldRoot.compare(newRoot, Qt::CaseInsensitive) == 0) continue;
+
+        const auto relocatePath = [&](const QString &value) -> QString {
+            if (value.isEmpty()) return value;
+            const QString normalized = QDir::fromNativeSeparators(QDir::cleanPath(value));
+            if (normalized.compare(oldRoot, Qt::CaseInsensitive) == 0) return newRoot;
+            if (normalized.startsWith(oldRoot + QLatin1Char('/'), Qt::CaseInsensitive))
+                return newRoot + normalized.mid(oldRoot.size());
+            return value;
+        };
+
+        auto commands = database_->toolCommands(tool.id, &error);
+        if (!error.isEmpty()) {
+            error.clear();
+            continue;
+        }
+        AppDatabase::AutomationTool relocated = tool;
+        relocated.registrationPath = manifestFullPath;
+        relocated.workingDirectory = relocatePath(tool.workingDirectory);
+        relocated.statePath = relocatePath(tool.statePath);
+        for (auto &command : commands) {
+            command.executable = relocatePath(command.executable);
+            for (auto &argument : command.arguments) argument = relocatePath(argument);
+        }
+        database_->saveAutomationTool(relocated, commands, nullptr, &error);
         error.clear();
-        const QString manifestPath = QDir(toolsDirectory.filePath(folder)).filePath(
-            QStringLiteral("orchestrate-tool.json"));
-        if (!QFileInfo::exists(manifestPath)) continue;
-        QByteArray data;
-        ParsedManifest manifest;
-        if (!ManifestParser::read(manifestPath, &data, &error)
-            || !ManifestParser::parse(data, manifestPath, QString(), &manifest, &error)) {
-            problems.append(QStringLiteral("%1：%2").arg(folder, error));
-            continue;
-        }
-        manifest.tool.builtin = true;
-
-        const AppDatabase::AutomationTool *existing = nullptr;
-        int identityMatches = 0;
-        for (const auto &candidate : tools) {
-            if (!(ToolIdentity::fromTool(candidate) == ToolIdentity::fromTool(manifest.tool))) continue;
-            existing = &candidate;
-            ++identityMatches;
-        }
-        if (identityMatches > 1) {
-            problems.append(QStringLiteral("%1：工具身份无法唯一匹配，未选择任意注册行。").arg(folder));
-            continue;
-        }
-
-        bool saved = false;
-        int savedId = existing ? existing->id : 0;
-        const bool assignBuiltinGroup = existing == nullptr || (!existing->builtin && existing->groupId == 0);
-        if (existing != nullptr && existing->customized) {
-            auto commands = database_->toolCommands(existing->id, &error);
-            ParsedManifest snapshot;
-            snapshot.tool = *existing;
-            snapshot.commands = commands;
-            auto plan = CommandIdentityReconciler().plan(*existing, commands, snapshot);
-            const QString oldRoot = QFileInfo(existing->registrationPath).absolutePath();
-            const QString newRoot = QFileInfo(manifestPath).absolutePath();
-            const auto relocate = [&](QString value) {
-                const QString normalized = QDir::fromNativeSeparators(value);
-                if (normalized.compare(oldRoot, Qt::CaseInsensitive) == 0) return newRoot;
-                if (normalized.startsWith(oldRoot + '/', Qt::CaseInsensitive))
-                    return newRoot + normalized.mid(oldRoot.size());
-                return value;
-            };
-            plan.tool.registrationPath = manifestPath;
-            plan.tool.builtin = true;
-            plan.tool.customized = true;
-            if (plan.tool.targetType == QStringLiteral("windows-local")) {
-                plan.tool.workingDirectory = relocate(plan.tool.workingDirectory);
-                plan.tool.statePath = relocate(plan.tool.statePath);
-                for (auto &command : plan.commands) {
-                    command.executable = relocate(command.executable);
-                    for (auto &argument : command.arguments) argument = relocate(argument);
-                }
-            }
-            plan.groupOverride = assignBuiltinGroup;
-            plan.rememberBuiltinGroup = assignBuiltinGroup;
-            plan.groupName = assignBuiltinGroup ? kBuiltinGroupName : QString();
-            saved = error.isEmpty() && database_->saveManifestUpdate(plan, nullptr, &error);
-        } else if (existing != nullptr) {
-            manifest.tool.id = existing->id;
-            manifest.groupOverride = assignBuiltinGroup;
-            manifest.rememberBuiltinGroup = assignBuiltinGroup;
-            manifest.group = assignBuiltinGroup ? kBuiltinGroupName : QString();
-            saved = ManifestParser::save(*database_, existing->id, manifest, &savedId, &error);
-        } else {
-            manifest.groupOverride = true;
-            manifest.rememberBuiltinGroup = true;
-            manifest.group = kBuiltinGroupName;
-            manifest.tool.groupId = 0;
-            saved = ManifestParser::save(*database_, 0, manifest, &savedId, &error);
-        }
-        if (!saved) problems.append(QStringLiteral("%1：%2").arg(folder, error));
     }
-    if (!problems.isEmpty())
-        emit errorOccurred(QStringLiteral("内置工具加载失败：\n%1").arg(problems.join(QLatin1Char('\n'))));
 }
 
 AutomationService::~AutomationService()

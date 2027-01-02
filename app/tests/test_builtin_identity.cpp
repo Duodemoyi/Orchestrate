@@ -35,7 +35,6 @@ void runCase(bool initiallyBuiltin, bool incomingBuiltin)
     int groupId = 0;
     QString error;
     const QString uniqueId = QUuid::createUuid().toString(QUuid::Id128);
-    const bool expectedBuiltin = initiallyBuiltin || incomingBuiltin;
     {
         AppDatabase database;
         require(database.open(&error), error);
@@ -54,8 +53,8 @@ void runCase(bool initiallyBuiltin, bool incomingBuiltin)
         original.dailyRefreshTime = QStringLiteral("21:30");
         require(database.addAutomationTool(original, &toolId, &error), error);
 
-        // Parsing a manifest creates a fresh tool with default local settings.
-        // Built-in synchronization is the only caller that explicitly sets true.
+        // Built-in privilege is retired in v1.7.0: updating a legacy builtin=1
+        // row updates the flag explicitly rather than locking it at 1.
         AppDatabase::AutomationTool manifest;
         manifest.id = toolId;
         manifest.externalId = uniqueId;
@@ -67,11 +66,9 @@ void runCase(bool initiallyBuiltin, bool incomingBuiltin)
         manifest.workingDirectory = QStringLiteral("updated");
         manifest.builtin = incomingBuiltin;
         require(database.updateAutomationTool(manifest, &error), error);
-        require(findTool(database, toolId).builtin == expectedBuiltin,
-                QStringLiteral("Initial update changed built-in identity incorrectly"));
+        require(findTool(database, toolId).builtin == incomingBuiltin,
+                QStringLiteral("Initial update did not store explicit builtin flag"));
 
-        // Both reload and re-import use this update + replace-commands sequence.
-        // Repeating it must not demote an existing (or newly adopted) built-in.
         for (int pass = 0; pass < 2; ++pass) {
             manifest.builtin = false;
             require(database.updateAutomationTool(manifest, &error), error);
@@ -80,7 +77,7 @@ void runCase(bool initiallyBuiltin, bool incomingBuiltin)
             command.executable = QStringLiteral("not-executed-by-this-test");
             require(database.replaceToolCommands(toolId, {command}, &error), error);
             const auto saved = findTool(database, toolId);
-            require(saved.builtin == expectedBuiltin, QStringLiteral("Manifest update demoted a built-in"));
+            require(!saved.builtin, QStringLiteral("Legacy builtin flag was not unlocked"));
             require(saved.groupId == groupId, QStringLiteral("Group was overwritten"));
             require(saved.refreshEnabled && saved.refreshMode == original.refreshMode
                         && saved.refreshIntervalSeconds == original.refreshIntervalSeconds
@@ -100,11 +97,10 @@ void runCase(bool initiallyBuiltin, bool incomingBuiltin)
                     QStringLiteral("Schema 11 command defaults were not loaded"));
         }
     }
-    // Verify persistence after the connection is closed, not only in-memory state.
     AppDatabase reopened;
     require(reopened.open(&error), error);
-    require(findTool(reopened, toolId).builtin == expectedBuiltin,
-            QStringLiteral("Built-in identity was not persisted"));
+    require(!findTool(reopened, toolId).builtin,
+            QStringLiteral("Unlocked tool state was not persisted"));
     const auto currentTool = findTool(reopened, toolId);
     const auto currentCommands = reopened.toolCommands(toolId, &error);
     ManifestUpdatePlan plan;
@@ -114,7 +110,7 @@ void runCase(bool initiallyBuiltin, bool incomingBuiltin)
     require(reopened.saveManifestUpdate(plan, nullptr, &error), error);
     const auto updated = findTool(reopened, toolId);
     require(updated.name == QStringLiteral("Atomic manifest update") && updated.groupId == groupId
-                && updated.builtin == expectedBuiltin && updated.refreshEnabled
+                && !updated.builtin && updated.refreshEnabled
                 && updated.refreshMode == currentTool.refreshMode
                 && updated.refreshIntervalSeconds == currentTool.refreshIntervalSeconds
                 && updated.dailyRefreshTime == currentTool.dailyRefreshTime,

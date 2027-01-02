@@ -127,11 +127,10 @@ struct ManifestUpdatePlan {
     QList<AppDatabase::ToolCommand> commands;
     QList<CommandPreferenceChange> preferenceChanges;
     QList<CommandIdentityIssue> issues;
-    // Only an explicit first-import/built-in-adoption decision may override a
-    // group. A positive id selects an existing group; otherwise groupName is
-    // resolved or created in the same transaction as the declaration.
+    // Only an explicit first-import decision may override a group. A positive
+    // id selects an existing group; otherwise groupName is resolved or created
+    // in the same transaction as the declaration.
     bool groupOverride = false;
     int groupId = 0;
     QString groupName;
-    bool rememberBuiltinGroup = false;
 };

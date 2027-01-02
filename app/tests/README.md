@@ -19,10 +19,10 @@
 
 | 范围 | CTest 套件 | 重点 |
 | --- | --- | --- |
-| 数据 | `builtin_identity`、`database_migration`、`database_schema` | 旧库优先级、升级前快照、旧字段与身份保留、旧文件默认类型与快照回退、重开不重复迁移 |
+| 数据 | `builtin_identity`、`database_migration`、`database_schema` | 旧库优先级、升级前快照、旧字段与身份保留、旧 `builtin=1` 纪录解锁、旧文件默认类型与快照回退、重开不重复迁移 |
 | 完整备份 | `workspace_backup` | 打开中的 WAL 数据库、文件类型、图片和状态往返、非法路径、损坏与取消、版本不匹配、替换后重开失败回退、从损坏数据库恢复并重启到主页 |
-| 声明与配置 | `manifest_parser`、`configurable_tools`、`command_identity`、`adapter_example` | 三类目标、中文与空格路径、动态单选和多选过期、重读失败回滚、匿名命令匹配和提醒继承 |
-| 运行和内置工具 | `automation_contract`、`run_coordinator`、`builtin_acceptance`、`tool_copy` | 关闭时取消在途读取，处理控制命令、主动取消、部分成功、超时、错误归属和迟到回传，工具同步不覆盖状态 |
+| 声明与配置 | `manifest_parser`、`configurable_tools`、`command_identity`、`adapter_example` | 三类目标、中文与空格路径、动态单选和多选过期、重读失败回滚、匿名命令匹配和提醒继承、便携搬迁路径重定位 |
+| 运行与工具库 | `automation_contract`、`run_coordinator`、`builtin_acceptance`、`tool_library` | 关闭时取消在途读取，控制命令、主动取消、部分成功、超时与迟到回传；历史 `builtin=1` 解锁与移除；GitHub 设备码认证、单飞静默续期、302 重定向剥离 Authorization 头、SHA-256 与安全 ZIP 解压、原子更新保留 `state/`、失败回滚及卸载确认 |
 | 编辑器 | `markdown_edit`、`math_preview`、`heading_text` | 公式 `A^\top A`、SwiGLU 和未知命令回退、原文复制、粘贴与选区转义还原、列表换行对齐、图片清理与着色、真实保存后销毁重开、树折叠、记录与笔记类型切换及无障碍节点映射 |
 | 文件分页 | `record_pages` | 零页与命名建页、末页新建、改名与确认删除、按页名切换、同名页与特殊字符、窄窗口省略与全名提示、拖动调序与取消、跨页草稿与撤销、写入失败整体回滚、重开 |
 | Markdown 文件 | `markdown_transfer` | 空页导入与撤销、非空页只导出当前草稿、相对插图与代码示例、批量导出顺序和重名、错误与取消 |
@@ -33,7 +33,6 @@
 | 外观与系统 | `skin_library`、`theme_rendering`、`page_transition_native`、`autostart`、`global_shortcut` | 损坏素材、离线回退、浅深色实际绘制、原生动效、启动项和快捷键冲突 |
 | 版本及验包脚本 | `release_info`、`update_checker`、`verify_package`、`release_contract` | 离线版本历史、版本资产、下载地址、哈希和清单错误、启动确认。实际 ZIP 另按[打包与验收](../README.md#打包与验收)检查 |
 | 更新器 | `update_backup`、`portable_update`、`update_tasks`、`update_startup` | 备份、目录替换、任务恢复、进程交接和失败回滚 |
-| 定时关机 | `shutdown_process_identity`、`shutdown_result_codes`、`shutdown_task_settings`、`shutdown_disable` | 路径与进程归属、停用状态保持及返回码，使用模拟任务 |
 
 压力模式保留常规断言，增加以下操作的重复次数。新增使用 `TestSupport::repetitions` 的套件时，在 [CMakeLists.txt](CMakeLists.txt) 中标记 `stress`。
 

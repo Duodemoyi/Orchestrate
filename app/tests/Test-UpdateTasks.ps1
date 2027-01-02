@@ -92,6 +92,22 @@ try {
     try { Assert-ToolsStopped $install -AllowEnabledTasks } catch { $failed = $true }
     Assert $failed 'Running countdown was accepted.'
     Write-Output 'PASS running tasks/countdowns block replacement without stopping processes'
+
+    # Upgrade removing a previously built-in script must NOT re-enable the orphaned task.
+    $toolsDir = Join-Path $install 'tools'
+    $null = New-Item -ItemType Directory -Path $toolsDir -Force
+    $scriptFile = Join-Path $toolsDir 'shutdown.ps1'
+    $otherFile = Join-Path $toolsDir 'second.ps1'
+    Set-Content -LiteralPath $scriptFile -Value 'exit 0'
+    Set-Content -LiteralPath $otherFile -Value 'exit 0'
+    Reset-Tasks
+    $records = New-Object 'System.Collections.Generic.List[object]'
+    Suspend-UpdateTasks $plan $records
+    Remove-Item -LiteralPath $scriptFile -Force
+    $errors = @(Resume-UpdateTasks $plan $records)
+    Assert ($errors.Count -eq 1 -and -not $records[0].restored -and $records[1].restored) 'Missing script task was not skipped safely.'
+    Assert ($script:tasks[0].State -eq 'Disabled' -and $script:tasks[3].State -eq 'Ready') 'Orphaned task was unexpectedly re-enabled.'
+    Write-Output 'PASS removed script leaves orphaned scheduled task disabled and reports error'
 } finally {
     $resolved = [IO.Path]::GetFullPath($root)
     if ((Split-Path $resolved -Parent) -ne [IO.Path]::GetTempPath().TrimEnd('\', '/') -or

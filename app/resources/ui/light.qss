@@ -50,9 +50,11 @@ QPushButton#gitHistoryButton:enabled:hover { color: @primaryText@; background: @
 QPushButton#gitHistoryButton:enabled:pressed { color: @primaryText@; background: @primaryPressed@; border-color: @focus@; }
 QPushButton#gitHistoryButton:enabled:focus { border-color: @accent@; }
 QPushButton#gitHistoryButton:disabled { color: @disabled@; background: transparent; border-color: transparent; font-weight: 400; }
-QPushButton:disabled, QToolButton:disabled,
-QPushButton[uiRole="quiet"]:disabled, QToolButton[uiRole="quiet"]:disabled {
+QPushButton:disabled, QToolButton:disabled {
     color: @disabled@; background: @background@; border-color: @border@;
+}
+QPushButton[uiRole="quiet"]:disabled, QToolButton[uiRole="quiet"]:disabled {
+    color: @disabled@; background: transparent; border-color: transparent;
 }
 QPushButton#primaryButton, QPushButton[uiRole="primary"], QToolButton[uiRole="primary"], QPushButton:default {
     background: @primaryBackground@; color: @primaryText@; border-color: @primaryBorder@; border-bottom-color: @primaryEdge@; font-weight: 600;
@@ -278,7 +280,7 @@ QFrame#runPanel { background: @background@; border: none; border-radius: 0; }
 QLabel#runTitle { color: @text@; font-weight: 600; }
 QLabel#runStatus { font-weight: 600; }
 QPlainTextEdit#runOutput { background: transparent; color: @text@; border: none; padding: 0; }
-QLabel#warningText, QLabel#commandParameterError { color: @warning@; background: @warningBackground@; border: none; border-radius: 6px; padding: 8px 10px; }
+QLabel#warningText, QLabel#commandParameterError, QLabel#missingDeclarationBanner { color: @warning@; background: @warningBackground@; border: none; border-radius: 6px; padding: 8px 10px; }
 
 QFrame#shortcutModifierSegments {
     background: @indexSurface@; border: 1px solid @controlBorder@; border-radius: @controlRadius@;
@@ -322,6 +324,38 @@ QDialog#skinManagerDialog QLineEdit#skinSearch, QDialog#skinManagerDialog QTreeW
     font-size: 15px;
 }
 QDialog#skinManagerDialog QLabel#skinManagerStatus { font-size: 14px; }
+QFrame#discoveryTabStrip { background: transparent; border: none; border-bottom: 1px solid @border@; }
+QTabBar#discoveryModeTabs { font-size: 14px; }
+QTabBar#discoveryModeTabs::tab {
+    background: transparent; color: @muted@; border: 1px solid transparent; border-bottom-width: 2px;
+    border-radius: 0; margin-right: 12px; padding: 6px 4px; min-height: 22px;
+}
+QTabBar#discoveryModeTabs::tab:hover { color: @text@; background: @hover@; }
+QTabBar#discoveryModeTabs::tab:selected {
+    color: @accent@; border-bottom-color: @accent@; font-weight: 600; background: transparent;
+}
+QTabBar#discoveryModeTabs::tab:focus { background: @hover@; border-color: transparent; }
+QTabBar#discoveryModeTabs::tab:selected:focus { background: @hover@; border-color: transparent; border-bottom-color: @accent@; }
+QFrame#toolLibraryAuthBar {
+    background: transparent; border: none; border-bottom: 1px solid @border@; border-radius: 0;
+}
+QFrame#toolLibraryDetailBar {
+    background: @surface@; border: none; border-top: 1px solid @border@; border-radius: 0;
+}
+QFrame#toolLibraryDevicePanel {
+    background: @indexSurface@; border: none; border-left: 3px solid @accent@; border-radius: 0;
+}
+QLabel#toolLibraryDeviceCode {
+    background: @surface@; color: @text@; border: 1px solid @controlBorder@; border-radius: @controlRadius@;
+    font-size: 16px; font-weight: 700; padding: 4px 12px;
+}
+QLabel#toolLibraryAccountLabel, QLabel#toolLibraryDetailSummary { color: @text@; font-size: 13px; }
+QLabel#toolLibraryDetailMeta, QLabel#toolLibraryDeviceHint,
+QLabel#toolLibraryDeviceCountdown { font-size: 12px; }
+QTreeWidget#toolLibraryList { font-size: 14px; padding: 0; border-radius: @controlRadius@; }
+QTreeWidget#toolLibraryList::item { border: none; border-radius: 0; padding: @itemPadding@; }
+QLabel#toolLibraryStatus { font-size: 13px; }
+QProgressBar#toolLibraryProgress { min-height: 6px; max-height: 6px; border-radius: 3px; }
 QWidget#homePage QLabel#cardTitle { font-size: @recentTitleSize@; }
 QStackedWidget#recentProjectsStack, QStackedWidget#recentToolsStack {
     border-top: 1px solid @border@; padding-top: 6px;

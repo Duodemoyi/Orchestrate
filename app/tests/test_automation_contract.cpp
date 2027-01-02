@@ -313,8 +313,7 @@ private slots:
         const QDir root(QStringLiteral(ORCHESTRATE_SOURCE_DIR));
         for (const QString &relative : {QStringLiteral("docs/examples/tool-adapter/orchestrate-tool.json"),
                                        QStringLiteral("docs/examples/tool-adapter/orchestrate-tool.monitor.json"),
-                                       QStringLiteral("docs/examples/tool-adapter/orchestrate-tool.ssh.json"),
-                                       QStringLiteral("app/tools/scheduled-shutdown/orchestrate-tool.json")}) {
+                                       QStringLiteral("docs/examples/tool-adapter/orchestrate-tool.ssh.json")}) {
             QFile file(root.filePath(relative));
             QVERIFY(file.open(QIODevice::ReadOnly));
             AutomationPage::ParsedManifest manifest;
@@ -346,7 +345,11 @@ private slots:
         QTimer::singleShot(0, [&] {
             auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
             QVERIFY(dialog);
+            const auto closeGuard = qScopeGuard([dialog] { dialog->reject(); });
             QCOMPARE(dialog->objectName(), QStringLiteral("toolDiscoveryDialog"));
+            auto *tabs = dialog->findChild<QTabBar *>("discoveryModeTabs");
+            QVERIFY(tabs && tabs->count() == 2);
+            tabs->setCurrentIndex(1);
             auto *target = dialog->findChild<QComboBox *>("directoryTarget");
             auto *path = dialog->findChild<QLineEdit *>("directoryPath");
             auto *group = dialog->findChild<QComboBox *>("toolGroup");
@@ -799,24 +802,6 @@ private slots:
         dialog.save->click();
         QCOMPARE(dialog.result(), int(QDialog::Accepted));
         QCOMPARE(dialog.configuredTool().externalId, QStringLiteral("newest"));
-    }
-    void shutdownHasOnlyFourCommands()
-    {
-        QFile file(QStringLiteral(ORCHESTRATE_SOURCE_DIR) + "/app/tools/scheduled-shutdown/orchestrate-tool.json");
-        QVERIFY(file.open(QIODevice::ReadOnly));
-        const auto commands = QJsonDocument::fromJson(file.readAll()).object().value("commands").toArray();
-        QStringList names, actions, ownPopupActions;
-        for (auto value : commands) {
-            const auto command = value.toObject();
-            names << command.value("name").toString();
-            const auto args = command.value("arguments").toArray().toVariantList();
-            actions << args.value(args.indexOf("-Action") + 1).toString();
-            if (command.value("self_popup").toBool()) ownPopupActions << actions.last();
-        }
-        QCOMPARE(ownPopupActions, QStringList{"enable"});
-        QCOMPARE(names, QStringList({QStringLiteral("开启定时关机"), QStringLiteral("关闭定时关机"),
-                 QStringLiteral("设置弹窗时间"), QStringLiteral("设置弹窗持续时间")}));
-        QCOMPARE(actions, QStringList({"enable", "disable", "set-time", "set-countdown"}));
     }
     void wslArgumentsAndDiscovery()
     {

@@ -14,6 +14,8 @@ class ClipboardPage;
 class ClipboardMonitor;
 class AutomationPage;
 class AutomationService;
+class GitHubDeviceAuth;
+class ToolLibrary;
 class UpdateChecker;
 class ProjectsPage;
 class DesktopNotificationService;
@@ -103,11 +105,15 @@ private:
     void setStartupInProgress(bool active);
 
     void scheduleMaintenance();
+    void ensureToolLibrary();
     bool maintenanceScheduled_ = false;
     AppDatabase database_;
     // These services outlive the widget tree, including in tray-only startup.
     ClipboardMonitor *clipboardMonitor_ = nullptr;
     AutomationService *automationService_ = nullptr;
+    QNetworkAccessManager *toolNetwork_ = nullptr;
+    GitHubDeviceAuth *githubAuth_ = nullptr;
+    ToolLibrary *toolLibrary_ = nullptr;
     UpdateChecker *updateChecker_ = nullptr;
     QTimer *releaseTimer_ = nullptr;
     QTimer *pickerReleaseTimer_ = nullptr;

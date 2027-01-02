@@ -13,6 +13,17 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
+namespace {
+
+class NotePlainTextEdit final : public QPlainTextEdit
+{
+public:
+    using QPlainTextEdit::QPlainTextEdit;
+    QSize sizeHint() const override { return QSize(256, 124); }
+};
+
+} // namespace
+
 PersonalNoteEditor::PersonalNoteEditor(WorkspaceRepository repository, QWidget *parent)
     : QWidget(parent), repository_(std::move(repository))
 {
@@ -29,7 +40,7 @@ PersonalNoteEditor::PersonalNoteEditor(WorkspaceRepository repository, QWidget *
     iconButton_->setToolTip(QStringLiteral("切换计划安排或想法"));
     content->addWidget(iconButton_, 0, Qt::AlignTop);
 
-    text_ = new QPlainTextEdit(this);
+    text_ = new NotePlainTextEdit(this);
     text_->setObjectName(QStringLiteral("personalNoteText"));
     text_->setFrameShape(QFrame::NoFrame);
     text_->setReadOnly(true);
